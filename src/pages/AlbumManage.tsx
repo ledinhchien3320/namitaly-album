@@ -1,0 +1,252 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { driveSync, fetchAll, supabase, type Album, type Comment, type Photo } from "../lib/supabase";
+import { driveFolderUrl, img } from "../lib/drive";
+import { copyText, customerLink, dateVN, nf } from "../lib/format";
+import { useToast } from "../components/Toast";
+
+type Mark = { base_name: string; liked: boolean; selected: boolean };
+type Tab = "chon" | "thich" | "binh-luan" | "anh";
+
+export default function AlbumManage() {
+  const { id } = useParams();
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get("tab") as Tab) ?? "chon";
+  const [album, setAlbum] = useState<Album | null>(null);
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [marks, setMarks] = useState<Mark[]>([]);
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [error, setError] = useState("");
+  const [syncing, setSyncing] = useState(false);
+  const toast = useToast();
+
+  const load = useCallback(async () => {
+    try {
+      const { data, error } = await supabase.from("albums").select("*").eq("id", id!).single();
+      if (error) throw error;
+      setAlbum(data as Album);
+      const [p, m, c] = await Promise.all([
+        fetchAll<Photo>((f, t) => supabase.from("photos").select("*").eq("album_id", id!).order("kind").order("name").range(f, t)),
+        fetchAll<Mark>((f, t) => supabase.from("marks").select("base_name,liked,selected").eq("album_id", id!).range(f, t)),
+        fetchAll<Comment>((f, t) => supabase.from("comments").select("*").eq("album_id", id!).order("created_at").range(f, t)),
+      ]);
+      setPhotos(p); setMarks(m); setComments(c);
+    } catch (e) { setError((e as Error).message); }
+  }, [id]);
+  useEffect(() => { void load(); }, [load]);
+
+  // the photo shown for a name: the retouched version when it exists
+  const byBase = useMemo(() => {
+    const m = new Map<string, Photo>();
+    for (const p of photos) if (!m.has(p.base_name) || p.kind === "edited") m.set(p.base_name, p);
+    return m;
+  }, [photos]);
+  const originalName = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of photos) if (p.kind === "original") m.set(p.base_name, p.name);
+    return m;
+  }, [photos]);
+  const selected = marks.filter((m) => m.selected).map((m) => m.base_name).sort();
+  const liked = marks.filter((m) => m.liked).map((m) => m.base_name).sort();
+  const codes = (bases: string[]) => bases.map((b) => (originalName.get(b) ?? byBase.get(b)?.name ?? b).replace(/\.[^.]+$/, ""));
+
+  const setTab = (t: Tab) => setParams(t === "chon" ? {} : { tab: t }, { replace: true });
+
+  const sync = async () => {
+    setSyncing(true);
+    try {
+      const r = await driveSync<{ original: number; edited: number; removed: number }>({ action: "sync", album_id: id });
+      toast.show(`Đã đồng bộ: ${nf(r.original)} ảnh gốc, ${nf(r.edited)} ảnh chỉnh${r.removed ? `, bỏ ${nf(r.removed)} ảnh đã xoá` : ""}`);
+      await load();
+    } catch (e) { toast.show("Đồng bộ lỗi: " + (e as Error).message); }
+    setSyncing(false);
+  };
+
+  const resetMarks = async () => {
+    if (!confirm("Xoá hết ảnh khách đã thích và đã chọn để khách chọn lại từ đầu? Bình luận vẫn giữ.")) return;
+    await supabase.from("marks").delete().eq("album_id", id!);
+    await supabase.from("albums").update({ submitted_at: null }).eq("id", id!);
+    toast.show("Đã xoá lựa chọn"); void load();
+  };
+  const reopen = async () => {
+    await supabase.from("albums").update({ submitted_at: null }).eq("id", id!);
+    toast.show("Khách có thể chọn tiếp"); void load();
+  };
+  const setCover = async (p: Photo) => {
+    await supabase.from("albums").update({ cover_photo_id: p.id }).eq("id", id!);
+    setAlbum((a) => (a ? { ...a, cover_photo_id: p.id } : a)); toast.show("Đã đặt làm ảnh bìa");
+  };
+  const toggleHidden = async (p: Photo) => {
+    await supabase.from("photos").update({ hidden: !p.hidden }).eq("id", p.id);
+    setPhotos((ps) => ps.map((x) => (x.id === p.id ? { ...x, hidden: !p.hidden } : x)));
+  };
+
+  if (error) return <main className="container page"><div className="state state-error" role="alert"><p>{error}</p><Link className="btn" to="/">Về danh sách</Link></div></main>;
+  if (!album) return <div className="page-loading" role="status" aria-label="Đang tải" />;
+
+  const link = customerLink(album.slug);
+  const origCount = photos.filter((p) => p.kind === "original").length;
+  const editCount = photos.length - origCount;
+  const customerComments = comments.filter((c) => c.author === "customer").length;
+
+  return (
+    <main className="container page">
+      <p><Link to="/" className="back">Tất cả album</Link></p>
+      <div className="page-head">
+        <div>
+          <h1>{album.title}</h1>
+          <p className="muted small">
+            {nf(origCount)} ảnh gốc, {nf(editCount)} ảnh chỉnh. Đồng bộ lần cuối {dateVN(album.last_synced_at) || "chưa có"}.
+          </p>
+        </div>
+        <div className="head-actions">
+          <button className="btn btn-primary" onClick={async () => { await copyText(album.password ? `${link}\nMật khẩu: ${album.password}` : link); toast.show("Đã copy link gửi khách"); }}>Copy link gửi khách</button>
+          <a className="btn" href={link} target="_blank" rel="noreferrer">Xem như khách</a>
+          <Link className="btn" to={`/album/${id}/sua`}>Sửa</Link>
+          <button className="btn" onClick={sync} disabled={syncing}>{syncing ? "Đang đồng bộ…" : "Đồng bộ Drive"}</button>
+        </div>
+      </div>
+
+      {album.sync_error && <p className="form-error" role="alert">Lần đồng bộ trước lỗi: {album.sync_error}</p>}
+      {album.submitted_at && (
+        <div className="notice">
+          <p>Khách đã bấm gửi lựa chọn lúc {dateVN(album.submitted_at)}. Khách vẫn xem được nhưng không đổi lựa chọn.</p>
+          <button className="btn btn-sm" onClick={reopen}>Cho khách chọn tiếp</button>
+        </div>
+      )}
+
+      <div className="tabs" role="tablist" aria-label="Nội dung album">
+        {([["chon", `Đã chọn`, selected.length], ["thich", "Đã thích", liked.length], ["binh-luan", "Bình luận", customerComments], ["anh", "Tất cả ảnh", photos.length]] as const).map(([k, l, n]) => (
+          <button key={k} role="tab" className="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l} <span className="num">{nf(n)}</span></button>
+        ))}
+      </div>
+
+      {(tab === "chon" || tab === "thich") && (
+        <PickList
+          bases={tab === "chon" ? selected : liked} kind={tab === "chon" ? "chọn" : "thích"} max={tab === "chon" ? album.max_selections : null}
+          photoFor={(b) => byBase.get(b)} codes={codes}
+          onCopy={async (t) => { await copyText(t); toast.show("Đã copy danh sách mã ảnh"); }}
+          filterHref={`/loc-anh?album=${id}&loai=${tab === "chon" ? "chon" : "thich"}`}
+          commentCount={(b) => comments.filter((c) => c.base_name === b).length}
+          onReset={resetMarks}
+        />
+      )}
+
+      {tab === "binh-luan" && (
+        <Threads albumId={album.id} comments={comments} photoFor={(b) => byBase.get(b)} nameFor={(b) => codes([b])[0]}
+          onAdded={(c) => setComments((cs) => [...cs, c])} />
+      )}
+
+      {tab === "anh" && (
+        <section aria-label="Tất cả ảnh">
+          <p className="muted small toolbar-note">
+            Thêm hoặc xoá ảnh ngay trên Drive rồi bấm Đồng bộ Drive.{" "}
+            {album.original_folder_ids.map((f, i) => <a key={f} href={driveFolderUrl(f)} target="_blank" rel="noreferrer">Thư mục gốc{album.original_folder_ids.length > 1 ? ` ${i + 1}` : ""}</a>)}
+            {album.edited_folder_ids.map((f, i) => <span key={f}> <a href={driveFolderUrl(f)} target="_blank" rel="noreferrer">Thư mục chỉnh{album.edited_folder_ids.length > 1 ? ` ${i + 1}` : ""}</a></span>)}
+          </p>
+          {photos.length === 0 ? (
+            <div className="state"><p>Album chưa có ảnh. Kiểm tra link Drive đã bật chia sẻ, rồi bấm Đồng bộ Drive.</p></div>
+          ) : (
+            <ul className="admin-grid">
+              {photos.map((p) => (
+                <li key={p.id} className={p.hidden ? "is-hidden" : ""}>
+                  <img src={img(p.drive_id, 300)} alt={p.name} loading="lazy" />
+                  <div className="admin-grid-meta">
+                    <span className="small">{p.name}{p.kind === "edited" ? " (chỉnh)" : ""}</span>
+                    <span className="admin-grid-actions">
+                      <button className="link-btn small" onClick={() => setCover(p)} aria-pressed={album.cover_photo_id === p.id}>{album.cover_photo_id === p.id ? "Ảnh bìa" : "Làm bìa"}</button>
+                      <button className="link-btn small" onClick={() => toggleHidden(p)}>{p.hidden ? "Hiện lại" : "Ẩn"}</button>
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      {toast.node}
+    </main>
+  );
+}
+
+function PickList({ bases, kind, max, photoFor, codes, onCopy, filterHref, commentCount, onReset }: {
+  bases: string[]; kind: string; max: number | null; photoFor: (b: string) => Photo | undefined; codes: (b: string[]) => string[];
+  onCopy: (t: string) => void; filterHref: string; commentCount: (b: string) => number; onReset: () => void;
+}) {
+  if (bases.length === 0) {
+    return <div className="state"><p>Khách chưa {kind} ảnh nào. Gửi link album cho khách, ảnh khách {kind} sẽ hiện ở đây.</p></div>;
+  }
+  const list = codes(bases);
+  return (
+    <section>
+      <div className="toolbar">
+        <p className="small"><span className="num">{nf(bases.length)}</span>{max ? `/${max}` : ""} ảnh khách đã {kind}</p>
+        <div className="head-actions">
+          <button className="btn btn-sm" onClick={() => onCopy(list.join("\n"))}>Copy mã ảnh</button>
+          <Link className="btn btn-sm" to={filterHref}>Lọc file RAW trên máy</Link>
+          <button className="btn btn-sm btn-quiet" onClick={onReset}>Xoá lựa chọn của khách</button>
+        </div>
+      </div>
+      <ul className="pick-grid">
+        {bases.map((b, i) => {
+          const p = photoFor(b);
+          const n = commentCount(b);
+          return (
+            <li key={b}>
+              {p ? <img src={img(p.drive_id, 300)} alt="" loading="lazy" /> : <span className="missing">Ảnh đã bị xoá khỏi Drive</span>}
+              <span className="small">{list[i]}{n ? `, ${n} bình luận` : ""}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function Threads({ albumId, comments, photoFor, nameFor, onAdded }: {
+  albumId: string; comments: Comment[]; photoFor: (b: string) => Photo | undefined; nameFor: (b: string) => string; onAdded: (c: Comment) => void;
+}) {
+  const groups = useMemo(() => {
+    const m = new Map<string, Comment[]>();
+    for (const c of comments) m.set(c.base_name, [...(m.get(c.base_name) ?? []), c]);
+    return [...m.entries()].sort((a, b) => b[1][b[1].length - 1].created_at.localeCompare(a[1][a[1].length - 1].created_at));
+  }, [comments]);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  if (groups.length === 0) return <div className="state"><p>Chưa có bình luận. Khách bình luận trên từng ảnh, mọi bình luận gom về đây.</p></div>;
+
+  const reply = async (base: string) => {
+    const body = (draft[base] ?? "").trim();
+    if (!body) return;
+    const { data, error } = await supabase.from("comments").insert({ album_id: albumId, base_name: base, author: "studio", author_name: "Studio", body }).select("*").single();
+    if (!error && data) { onAdded(data as Comment); setDraft((d) => ({ ...d, [base]: "" })); }
+  };
+
+  return (
+    <ul className="threads">
+      {groups.map(([base, cs]) => {
+        const p = photoFor(base);
+        return (
+          <li key={base} className="thread">
+            {p ? <img src={img(p.drive_id, 400)} alt="" loading="lazy" /> : <span className="missing" />}
+            <div>
+              <h3>{nameFor(base)}</h3>
+              <ol className="msgs">
+                {cs.map((c) => (
+                  <li key={c.id} className={c.author === "studio" ? "msg msg-studio" : "msg"}>
+                    <p className="small muted">{c.author === "studio" ? "Studio" : c.author_name || "Khách"}, {dateVN(c.created_at)}</p>
+                    <p>{c.body}</p>
+                  </li>
+                ))}
+              </ol>
+              <form className="reply" onSubmit={(e) => { e.preventDefault(); void reply(base); }}>
+                <label className="visually-hidden" htmlFor={`r-${base}`}>Trả lời khách</label>
+                <input id={`r-${base}`} placeholder="Trả lời khách" value={draft[base] ?? ""} onChange={(e) => setDraft((d) => ({ ...d, [base]: e.target.value }))} />
+                <button className="btn btn-sm">Gửi</button>
+              </form>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
