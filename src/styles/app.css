@@ -17,7 +17,7 @@
   --bar-h: 56px;
   --control-h: 40px;
 }
-@media (max-width: 40rem) { :root { --row-h: 132px; } }
+@media (max-width: 40rem) { :root { --row-h: 150px; } }
 
 body { color: var(--color-ink-2); }
 h1, h2 { color: var(--color-ink); font-weight: var(--display-weight); }
@@ -133,6 +133,7 @@ input[aria-invalid="true"] { border-color: var(--color-danger); }
 .page-loading { min-height: 60vh; display: grid; place-items: center; }
 .page-loading::after { content: ""; width: 28px; height: 28px; border: 1.5px solid var(--color-rule); border-top-color: var(--color-ink); border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .page-loading::after { animation: none; border-top-color: var(--color-muted); } }
 
 .state { display: grid; gap: var(--space-sm); justify-items: start; padding: var(--space-xl) 0; border-top: var(--rule-head) solid var(--color-ink); }
 .state p { max-width: 60ch; }
@@ -266,7 +267,12 @@ details summary:focus-visible { outline: 2px solid var(--color-focus); outline-o
 .pick-btn:focus-visible { outline: 2px solid var(--color-on-scrim); outline-offset: 1px; }
 .pick-btn[aria-pressed="true"] { background: var(--color-pick); border-color: var(--color-pick); color: var(--color-accent-ink); }
 .pick-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-@media (max-width: 40rem) { .tile-name { display: none; } .tile-bar { justify-content: flex-end; } }
+@media (max-width: 40rem) {
+  /* on a phone a frame is ~100px wide: keep the one action people come for, Thích lives in the full view */
+  .tile-name, .tile-bar .icon-btn { display: none; }
+  .tile-bar { justify-content: flex-end; padding: var(--space-2xs); }
+  .pick-btn { min-height: 36px; min-width: 64px; }
+}
 
 .g-foot { display: grid; gap: var(--space-sm); max-width: var(--container); margin: 0 auto; padding: var(--space-2xl) var(--gutter); border-top: var(--rule-head) solid var(--color-ink); }
 .g-foot ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-lg); font-size: var(--text-sm); }

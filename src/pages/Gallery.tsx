@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { downloadOne, downloadZip, img } from "../lib/drive";
 import { useToast } from "../components/Toast";
@@ -26,11 +26,14 @@ export default function Gallery() {
   const [marks, setMarks] = useState<Record<string, [boolean, boolean]>>({});
   const [comments, setComments] = useState<C[]>([]);
   const [submittedAt, setSubmittedAt] = useState<string | null>(null);
-  const [view, setView] = useState<View>("original");
-  const [open, setOpen] = useState<number | null>(null);
+  // the view and the open photo live in the URL, so the phone's back button closes a photo instead of leaving
+  const [params, setParams] = useSearchParams();
+  const view = (params.get("xem") as View) || "";
+  const openKey = params.get("anh");
   const [shown, setShown] = useState(PAGE);
   const [zip, setZip] = useState<{ done: number; total: number } | null>(null);
   const [tried, setTried] = useState(false);
+  const defaultView = useRef<View>("original");
   const toast = useToast();
 
   const load = useCallback(async (password: string) => {
@@ -41,7 +44,7 @@ export default function Gallery() {
     setData(r);
     if (r.status === "ok") {
       setMarks(r.marks); setComments(r.comments); setSubmittedAt(r.album.submitted_at);
-      setView(r.photos.some((p) => p[0] === "edited") ? "edited" : "original");
+      defaultView.current = r.photos.some((p) => p[0] === "edited") ? "edited" : "original";
       document.title = `${r.album.title} · ${r.studio.name}`;
       if (password) sessionStorage.setItem(pwKey, password);
     }
@@ -57,18 +60,32 @@ export default function Gallery() {
   const hasEdited = byKind.edited.size > 0;
   const preferred = (base: string) => byKind.edited.get(base) ?? byKind.original.get(base);
 
+  const current: View = view || defaultView.current;
+  const setView = (v: View) => setParams(v === defaultView.current ? {} : { xem: v });
   const list: P[] = useMemo(() => {
     const pick = (bases: string[]) => bases.map(preferred).filter((p): p is P => Boolean(p)).sort((a, b) => a.name.localeCompare(b.name));
-    switch (view) {
+    switch (current) {
       case "edited": return photos.filter((p) => p.kind === "edited");
       case "original": return photos.filter((p) => p.kind === "original");
       case "liked": return pick(Object.keys(marks).filter((b) => marks[b][0]));
       case "selected": return pick(Object.keys(marks).filter((b) => marks[b][1]));
       case "comments": return pick([...new Set(comments.map((c) => c.base))]);
     }
-  }, [view, photos, marks, comments]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [current, photos, marks, comments]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { setShown(PAGE); window.scrollTo({ top: 0 }); }, [view]);
+  useEffect(() => { setShown(PAGE); window.scrollTo({ top: 0 }); }, [current]);
+
+  const open = openKey === null ? null : list.findIndex((p) => p.kind + ":" + p.base === openKey);
+  const setOpen = (i: number | null) => {
+    const next = new URLSearchParams(params);
+    if (i === null) {
+      // opened from inside the album: step back so history stays clean; opened from a shared link: just drop it
+      if ((history.state as { usr?: unknown; idx?: number } | null)?.idx) { history.back(); return; }
+      next.delete("anh"); setParams(next, { replace: true }); return;
+    }
+    next.set("anh", list[i].kind + ":" + list[i].base);
+    setParams(next, { replace: openKey !== null });
+  };
 
   // render more tiles as the visitor nears the end: a 2,000-photo album stays light on a phone
   const sentinel = useRef<HTMLDivElement>(null);
@@ -150,7 +167,7 @@ export default function Gallery() {
 
   const downloadAll = async () => {
     if (list.length === 0) return;
-    const label = { edited: "anh chinh sua", original: "anh goc", liked: "anh da thich", selected: "anh da chon", comments: "anh co binh luan" }[view];
+    const label = { edited: "anh chinh sua", original: "anh goc", liked: "anh da thich", selected: "anh da chon", comments: "anh co binh luan" }[current];
     setZip({ done: 0, total: list.length });
     try { await downloadZip(list.map((p) => ({ drive_id: p.id, name: p.name })), `${album.title} - ${label}`, album.download_quality, (done, total) => setZip({ done, total })); }
     catch { toast.show("Tải chưa xong, thử lại nhé."); }
@@ -179,7 +196,7 @@ export default function Gallery() {
       <nav className="g-views" aria-label="Xem ảnh">
         <div className="g-views-inner">
           {views.map(([k, l, n]) => (
-            <button key={k} className="tab" aria-pressed={view === k} onClick={() => setView(k)}>{l} <span className="num">{n.toLocaleString("vi-VN")}</span></button>
+            <button key={k} className="tab" aria-pressed={current === k} onClick={() => setView(k)}>{l} <span className="num">{n.toLocaleString("vi-VN")}</span></button>
           ))}
         </div>
       </nav>
@@ -189,7 +206,7 @@ export default function Gallery() {
       <main className="g-main">
         {list.length === 0 ? (
           <div className="state">
-            <p>{view === "selected" ? "Bạn chưa chọn ảnh nào. Bấm Chọn trên ảnh bạn muốn lấy." : view === "liked" ? "Bạn chưa thích ảnh nào. Bấm tim để đánh dấu ảnh ưng ý." : "Chưa có ảnh ở đây."}</p>
+            <p>{current === "selected" ? "Bạn chưa chọn ảnh nào. Bấm Chọn trên ảnh bạn muốn lấy." : current === "liked" ? "Bạn chưa thích ảnh nào. Bấm tim để đánh dấu ảnh ưng ý." : "Chưa có ảnh ở đây."}</p>
           </div>
         ) : (
           <ul className="justified">
@@ -235,7 +252,7 @@ export default function Gallery() {
         {!locked && selectedCount > 0 && <button className="btn btn-sm btn-light" onClick={submitPicks}>Gửi lựa chọn</button>}
       </div>
 
-      {open !== null && list[open] && (
+      {open !== null && open >= 0 && list[open] && (
         <Lightbox
           list={list} index={open} setIndex={setOpen} slug={slug} pw={pw} album={album}
           marks={marks} setMark={setMark} comments={comments} addComment={(c) => setComments((cs) => [...cs, c])}
