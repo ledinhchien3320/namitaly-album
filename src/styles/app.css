@@ -17,7 +17,7 @@
   --bar-h: 56px;
   --control-h: 40px;
 }
-@media (max-width: 40rem) { :root { --row-h: 150px; } }
+@media (max-width: 40rem) { :root { --row-h: 110px; } } /* two frames a row on a phone */
 
 body { color: var(--color-ink-2); }
 h1, h2 { color: var(--color-ink); font-weight: var(--display-weight); }
