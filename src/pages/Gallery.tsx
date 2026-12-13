@@ -34,6 +34,8 @@ export default function Gallery() {
   const [zip, setZip] = useState<{ done: number; total: number } | null>(null);
   const [tried, setTried] = useState(false);
   const defaultView = useRef<View>("original");
+  // sizes Drive did not give us are measured once each frame loads, so portraits are not cropped to landscape
+  const [ratios, setRatios] = useState<Record<string, number>>({});
   const toast = useToast();
 
   const load = useCallback(async (password: string) => {
@@ -211,12 +213,13 @@ export default function Gallery() {
         ) : (
           <ul className="justified">
             {list.slice(0, shown).map((p, i) => {
-              const ar = p.w && p.h ? p.w / p.h : 1.5;
+              const ar = p.w && p.h ? p.w / p.h : ratios[p.id] ?? 1.5;
               const m = marks[p.base] ?? [false, false];
               return (
                 <li key={p.kind + p.id} style={{ flexGrow: ar, flexBasis: `calc(var(--row-h) * ${ar})`, aspectRatio: String(ar) }} className={m[1] ? "is-picked" : ""}>
                   <button className="tile" onClick={() => setOpen(i)} aria-label={`Xem ảnh ${p.name}`}>
-                    <img src={img(p.id, 600)} alt="" loading={i < 12 ? "eager" : "lazy"} decoding="async" />
+                    <img src={img(p.id, 600)} alt="" loading={i < 12 ? "eager" : "lazy"} decoding="async"
+                      onLoad={p.w ? undefined : (e) => { const t = e.currentTarget; if (t.naturalHeight) { const r = t.naturalWidth / t.naturalHeight; setRatios((m) => (m[p.id] ? m : { ...m, [p.id]: r })); } }} />
                   </button>
                   <div className="tile-bar">
                     <span className="tile-name">{p.name.replace(/\.[^.]+$/, "")}{commentBases.has(p.base) ? ", có bình luận" : ""}</span>

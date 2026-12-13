@@ -41,7 +41,33 @@ async function drive(path: string, params: Record<string, string>) {
 
 type DriveFile = { id: string; name: string; mimeType: string; size?: string; imageMediaMetadata?: { width?: number; height?: number; time?: string } };
 
+// Without an API key: Drive's public embed page lists a shared folder's files (no sizes or dimensions).
+async function listImagesNoKey(folderId: string): Promise<DriveFile[]> {
+  const r = await fetch(`https://drive.google.com/embeddedfolderview?id=${folderId}`, { headers: { "User-Agent": "Mozilla/5.0" } });
+  if (!r.ok) throw new Error("Không mở được thư mục Drive. Hãy bật chia sẻ 'Bất kỳ ai có đường liên kết'.");
+  const html = await r.text();
+  const out: DriveFile[] = [];
+  const re = /<div class="flip-entry" id="entry-([A-Za-z0-9_-]{20,})"[\s\S]*?<a href="([^"]+)"[\s\S]*?<div class="flip-entry-title">([^<]+)<\/div>/g;
+  for (const m of html.matchAll(re)) {
+    const [, id, href, rawName] = m;
+    if (href.includes("/folders/")) continue;
+    const name = rawName.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim();
+    const ext = name.split(".").pop()?.toLowerCase() ?? "";
+    if (!["jpg", "jpeg", "png", "webp", "heic", "heif"].includes(ext)) continue;
+    out.push({ id, name, mimeType: ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : ext.startsWith("hei") ? "image/heic" : "image/jpeg" });
+  }
+  return out;
+}
+
+async function folderNameNoKey(folderId: string): Promise<string> {
+  const r = await fetch(`https://drive.google.com/embeddedfolderview?id=${folderId}`, { headers: { "User-Agent": "Mozilla/5.0" } });
+  if (!r.ok) throw new Error("Không mở được thư mục Drive. Hãy bật chia sẻ 'Bất kỳ ai có đường liên kết'.");
+  const t = (await r.text()).match(/<title>([^<]*)<\/title>/);
+  return t ? t[1].trim() : folderId;
+}
+
 async function listImages(folderId: string): Promise<DriveFile[]> {
+  if (!KEY) return listImagesNoKey(folderId);
   const out: DriveFile[] = [];
   let pageToken = "";
   do {
@@ -69,7 +95,6 @@ const exifTime = (t?: string) => {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
-  if (!KEY) return json({ error: "Chưa cài khoá Google (GOOGLE_API_KEY)." }, 500);
 
   const auth = req.headers.get("Authorization") ?? "";
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
@@ -85,10 +110,14 @@ Deno.serve(async (req) => {
     if (body.action === "inspect") {
       const id = folderIdFrom(body.link ?? "");
       if (!id) return json({ error: "Link Drive không hợp lệ." }, 400);
-      const meta = await drive(`files/${id}`, { fields: "id,name,mimeType" });
-      if (meta.mimeType !== "application/vnd.google-apps.folder") return json({ error: "Link này không phải thư mục." }, 400);
+      let name: string;
+      if (KEY) {
+        const meta = await drive(`files/${id}`, { fields: "id,name,mimeType" });
+        if (meta.mimeType !== "application/vnd.google-apps.folder") return json({ error: "Link này không phải thư mục." }, 400);
+        name = meta.name;
+      } else name = await folderNameNoKey(id);
       const files = await listImages(id);
-      return json({ id, name: meta.name, images: files.length });
+      return json({ id, name, images: files.length, keyless: !KEY });
     }
 
     if (body.action === "sync") {
@@ -102,7 +131,10 @@ Deno.serve(async (req) => {
         const ids: string[] = kind === "original" ? album.original_folder_ids : album.edited_folder_ids;
         for (const fid of ids ?? []) {
           if (!/^[A-Za-z0-9_-]{10,}$/.test(fid)) continue; // the id goes into a Drive query string
-          for (const f of await listImages(fid)) {
+          const files = await listImages(fid);
+          // an empty answer usually means the folder lost its sharing; never wipe an album on that
+          if (files.length === 0) throw new Error(`Thư mục ${kind === "original" ? "ảnh gốc" : "ảnh chỉnh"} không có ảnh hoặc chưa bật chia sẻ "Bất kỳ ai có đường liên kết".`);
+          for (const f of files) {
             if (seen.has(f.id)) continue;
             seen.add(f.id);
             counts[kind]++;
