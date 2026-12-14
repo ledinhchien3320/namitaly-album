@@ -6,6 +6,17 @@ import { StaffOnly } from "./components/Shell";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles/app.css";
 
+// A tab left open across an update asks for script files of the old version. Reload once to pick up the new one.
+const reloadForUpdate = () => {
+  const last = Number(sessionStorage.getItem("nmt-reloaded") ?? 0);
+  if (Date.now() - last < 15_000) return false; // already tried: let the error screen show instead of looping
+  sessionStorage.setItem("nmt-reloaded", String(Date.now()));
+  location.reload();
+  return true;
+};
+window.addEventListener("vite:preloadError", (e) => { if (reloadForUpdate()) e.preventDefault(); });
+
+
 // Hash URLs (#/a/xxxx) keep every link working on GitHub Pages, which has no server-side routing.
 const Gallery = lazy(() => import("./pages/Gallery"));
 const Login = lazy(() => import("./pages/Login"));

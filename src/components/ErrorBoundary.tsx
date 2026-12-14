@@ -4,6 +4,12 @@ import { Component, type ReactNode } from "react";
 export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error) {
+    if (/Loading chunk|dynamically imported module|Importing a module script failed/i.test(error.message)) {
+      const last = Number(sessionStorage.getItem("nmt-reloaded") ?? 0);
+      if (Date.now() - last > 15_000) { sessionStorage.setItem("nmt-reloaded", String(Date.now())); location.reload(); }
+    }
+  }
   render() {
     if (!this.state.error) return this.props.children;
     const chunk = /Loading chunk|dynamically imported module|Importing a module script failed/i.test(this.state.error.message);
