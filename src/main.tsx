@@ -6,6 +6,8 @@ import { StaffOnly } from "./components/Shell";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles/app.css";
 
+document.documentElement.classList.add("js");
+
 // A tab left open across an update asks for script files of the old version. Reload once to pick up the new one.
 const reloadForUpdate = () => {
   const last = Number(sessionStorage.getItem("nmt-reloaded") ?? 0);

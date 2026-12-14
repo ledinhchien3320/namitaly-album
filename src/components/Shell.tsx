@@ -21,13 +21,14 @@ export function StaffOnly() {
     <>
       <header className="topbar">
         <div className="topbar-inner">
-          <NavLink to="/" className="wordmark" end>Namitaly <span>album</span></NavLink>
-          <nav aria-label="Quản lý">
+          <NavLink to="/" className="wordmark" end>Namitaly</NavLink>
+          <nav aria-label="Quản lý" className="topnav">
             <NavLink to="/" end>Album</NavLink>
             <NavLink to="/loc-anh">Lọc ảnh</NavLink>
             <NavLink to="/cai-dat">Cài đặt</NavLink>
           </nav>
-          <button className="link-btn" onClick={() => supabase.auth.signOut()}>Đăng xuất</button>
+          <span className="avatar hide-sm" title={session.user.email ?? ""} aria-hidden="true">{(session.user.email ?? "?").slice(0, 1).toUpperCase()}</span>
+          <button className="btn btn-sm btn-quiet" onClick={() => supabase.auth.signOut()}>Đăng xuất</button>
         </div>
       </header>
       <Outlet />

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { driveSync, fetchAll, supabase, type Album, type Comment, type Photo } from "../lib/supabase";
-import { driveFolderUrl, img } from "../lib/drive";
+import { driveFolderUrl, fadeIn, img } from "../lib/drive";
 import { copyText, customerLink, dateVN, nf, rawStatus } from "../lib/format";
 import { useToast } from "../components/Toast";
 
@@ -18,6 +18,7 @@ export default function AlbumManage() {
   const [comments, setComments] = useState<Comment[]>([]);
   const [error, setError] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [allShown, setAllShown] = useState(240);
   const toast = useToast();
 
   const load = useCallback(async () => {
@@ -89,90 +90,135 @@ export default function AlbumManage() {
   const editCount = photos.length - origCount;
   const customerComments = comments.filter((c) => c.author === "customer").length;
 
+  const raw = rawStatus(album);
+  // codes the Copy RAW app reported missing (its note lists up to ten)
+  const missing = new Set((album.raw_copy_note ?? "").startsWith("Thiếu") ? (album.raw_copy_note ?? "").split(":").slice(1).join(":").split(",").map((x) => x.replace("…", "").trim().toLowerCase()).filter(Boolean) : []);
+  const steps = [
+    { done: true, title: "Gửi link cho khách", sub: dateVN(album.created_at).split(" ").pop() },
+    { done: Boolean(album.submitted_at), title: album.submitted_at ? `Khách đã gửi ${selected.length} ảnh` : selected.length ? `Khách đang chọn (${selected.length})` : "Khách chọn ảnh", sub: album.submitted_at ? dateVN(album.submitted_at) : "Chưa gửi" },
+    { done: raw?.tone === "ok", warn: raw?.tone === "warn", title: "Chép RAW cho hậu kỳ", sub: raw ? (raw.tone === "ok" ? "Đã chép đủ" : raw.text.split(":")[0].split(",")[0]) : "Chờ khách gửi" },
+    { done: editCount > 0, title: "Giao ảnh đã chỉnh", sub: editCount > 0 ? `${nf(editCount)} ảnh` : "Chưa" },
+  ];
+
   return (
     <main className="container page">
-      <p><Link to="/" className="back">Tất cả album</Link></p>
-      <div className="page-head">
+      <p className="rise"><Link to="/" className="back">← Tất cả album</Link></p>
+      <div className="page-head rise">
         <div>
           <h1>{album.title}</h1>
           <p className="muted small">
-            {nf(origCount)} ảnh gốc, {nf(editCount)} ảnh chỉnh. Đồng bộ lần cuối {dateVN(album.last_synced_at) || "chưa có"}.
+            {nf(origCount)} ảnh gốc, {nf(editCount)} ảnh chỉnh. Đồng bộ Drive {album.last_synced_at ? `lúc ${dateVN(album.last_synced_at)}` : "chưa có"}.
           </p>
         </div>
         <div className="head-actions">
-          <button className="btn btn-primary" onClick={async () => { await copyText(album.password ? `${link}\nMật khẩu: ${album.password}` : link); toast.show("Đã copy link gửi khách"); }}>Copy link gửi khách</button>
           <a className="btn" href={link} target="_blank" rel="noreferrer">Xem như khách</a>
-          <Link className="btn" to={`/album/${id}/sua`}>Sửa</Link>
           <button className="btn" onClick={sync} disabled={syncing}>{syncing ? "Đang đồng bộ…" : "Đồng bộ Drive"}</button>
+          <button className="btn btn-primary" onClick={async () => { await copyText(album.password ? `${link}\nMật khẩu: ${album.password}` : link); toast.show("Đã copy link gửi khách"); }}>Copy link gửi khách</button>
         </div>
       </div>
 
       {album.sync_error && <p className="form-error" role="alert">Lần đồng bộ trước lỗi: {album.sync_error}</p>}
-      {(() => { const r = rawStatus(album); return r ? <p className={`raw-${r.tone}`} role="status">{r.text}</p> : null; })()}
-      {album.submitted_at && (
-        <div className="notice">
-          <p>Khách đã bấm gửi lựa chọn lúc {dateVN(album.submitted_at)}. Khách vẫn xem được nhưng không đổi lựa chọn.</p>
-          <button className="btn btn-sm" onClick={reopen}>Cho khách chọn tiếp</button>
-        </div>
-      )}
 
-      <div className="tabs" role="tablist" aria-label="Nội dung album">
-        {([["chon", `Đã chọn`, selected.length], ["thich", "Đã thích", liked.length], ["binh-luan", "Bình luận", customerComments], ["anh", "Tất cả ảnh", photos.length]] as const).map(([k, l, n]) => (
-          <button key={k} role="tab" className="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l} <span className="num">{nf(n)}</span></button>
+      <ol className="steps panel rise" aria-label="Tiến độ album">
+        {steps.map((st, i) => (
+          <li key={i} className={st.warn ? "is-warn" : st.done ? "is-done" : ""}>
+            <span className="step-dot" aria-hidden="true">{st.warn ? "!" : st.done ? "✓" : ""}</span>
+            <div><p className="step-title">{st.title}</p><p className="small step-sub">{st.sub}</p></div>
+          </li>
         ))}
-      </div>
+      </ol>
 
-      {(tab === "chon" || tab === "thich") && (
-        <PickList
-          bases={tab === "chon" ? selected : liked} kind={tab === "chon" ? "chọn" : "thích"} max={tab === "chon" ? album.max_selections : null}
-          photoFor={(b) => byBase.get(b)} codes={codes}
-          onCopy={async (t) => { await copyText(t); toast.show("Đã copy danh sách mã ảnh"); }}
-          filterHref={`/loc-anh?album=${id}&loai=${tab === "chon" ? "chon" : "thich"}`}
-          commentCount={(b) => comments.filter((c) => c.base_name === b).length}
-          onReset={resetMarks}
-        />
-      )}
+      <div className="detail rise">
+        <section className="panel detail-main">
+          <div className="seg" role="tablist" aria-label="Nội dung album">
+            {([["chon", `Đã chọn`, selected.length], ["thich", "Đã thích", liked.length], ["binh-luan", "Bình luận", customerComments], ["anh", "Tất cả ảnh", photos.length]] as const).map(([k, l, n]) => (
+              <button key={k} role="tab" className="seg-item" aria-selected={tab === k} onClick={() => setTab(k)}>{l} <span className="num">{nf(n)}</span></button>
+            ))}
+          </div>
 
-      {tab === "binh-luan" && (
-        <Threads albumId={album.id} comments={comments} photoFor={(b) => byBase.get(b)} nameFor={(b) => codes([b])[0]}
-          onAdded={(c) => setComments((cs) => [...cs, c])} />
-      )}
+          {(tab === "chon" || tab === "thich") && (
+            <PickList
+              bases={tab === "chon" ? selected : liked} kind={tab === "chon" ? "chọn" : "thích"} max={tab === "chon" ? album.max_selections : null}
+              photoFor={(b) => byBase.get(b)} codes={codes}
+              onCopy={async (t) => { await copyText(t); toast.show("Đã copy danh sách mã ảnh"); }}
+              filterHref={`/loc-anh?album=${id}&loai=${tab === "chon" ? "chon" : "thich"}`}
+              commentCount={(b) => comments.filter((c) => c.base_name === b).length}
+              onReset={resetMarks}
+              onReopen={album.submitted_at && tab === "chon" ? reopen : undefined}
+              missing={tab === "chon" ? missing : new Set()}
+            />
+          )}
 
-      {tab === "anh" && (
-        <section aria-label="Tất cả ảnh">
-          <p className="muted small toolbar-note">
-            Thêm hoặc xoá ảnh ngay trên Drive rồi bấm Đồng bộ Drive.{" "}
-            {album.original_folder_ids.map((f, i) => <a key={f} href={driveFolderUrl(f)} target="_blank" rel="noreferrer">Thư mục gốc{album.original_folder_ids.length > 1 ? ` ${i + 1}` : ""}</a>)}
-            {album.edited_folder_ids.map((f, i) => <span key={f}> <a href={driveFolderUrl(f)} target="_blank" rel="noreferrer">Thư mục chỉnh{album.edited_folder_ids.length > 1 ? ` ${i + 1}` : ""}</a></span>)}
-          </p>
-          {photos.length === 0 ? (
-            <div className="state"><p>Album chưa có ảnh. Kiểm tra link Drive đã bật chia sẻ, rồi bấm Đồng bộ Drive.</p></div>
-          ) : (
-            <ul className="admin-grid">
-              {photos.map((p) => (
-                <li key={p.id} className={p.hidden ? "is-hidden" : ""}>
-                  <img src={img(p.drive_id, 300)} alt={p.name} loading="lazy" />
-                  <div className="admin-grid-meta">
-                    <span className="small">{p.name}{p.kind === "edited" ? " (chỉnh)" : ""}</span>
-                    <span className="admin-grid-actions">
-                      <button className="link-btn small" onClick={() => setCover(p)} aria-pressed={album.cover_photo_id === p.id}>{album.cover_photo_id === p.id ? "Ảnh bìa" : "Làm bìa"}</button>
-                      <button className="link-btn small" onClick={() => toggleHidden(p)}>{p.hidden ? "Hiện lại" : "Ẩn"}</button>
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
+          {tab === "binh-luan" && (
+            <Threads albumId={album.id} comments={comments} photoFor={(b) => byBase.get(b)} nameFor={(b) => codes([b])[0]}
+              onAdded={(c) => setComments((cs) => [...cs, c])} />
+          )}
+
+          {tab === "anh" && (
+            <section aria-label="Tất cả ảnh">
+              <p className="muted small toolbar-note">
+                Thêm hoặc xoá ảnh ngay trên Drive rồi bấm Đồng bộ Drive.{" "}
+                {album.original_folder_ids.map((f, i) => <a key={f} href={driveFolderUrl(f)} target="_blank" rel="noreferrer">Thư mục gốc{album.original_folder_ids.length > 1 ? ` ${i + 1}` : ""}</a>)}
+                {album.edited_folder_ids.map((f, i) => <span key={f}> <a href={driveFolderUrl(f)} target="_blank" rel="noreferrer">Thư mục chỉnh{album.edited_folder_ids.length > 1 ? ` ${i + 1}` : ""}</a></span>)}
+              </p>
+              {photos.length === 0 ? (
+                <div className="state"><p>Album chưa có ảnh. Kiểm tra link Drive đã bật chia sẻ, rồi bấm Đồng bộ Drive.</p></div>
+              ) : (
+                <>
+                  <ul className="admin-grid">
+                    {photos.slice(0, allShown).map((p) => (
+                      <li key={p.id} className={p.hidden ? "is-hidden" : ""}>
+                        <img src={img(p.drive_id, 300)} alt={p.name} loading="lazy" {...fadeIn} />
+                        <div className="admin-grid-meta">
+                          <span className="small">{p.name}{p.kind === "edited" ? " (chỉnh)" : ""}</span>
+                          <span className="admin-grid-actions">
+                            <button className="link-btn small" onClick={() => setCover(p)} aria-pressed={album.cover_photo_id === p.id}>{album.cover_photo_id === p.id ? "Ảnh bìa" : "Làm bìa"}</button>
+                            <button className="link-btn small" onClick={() => toggleHidden(p)}>{p.hidden ? "Hiện lại" : "Ẩn"}</button>
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  {photos.length > allShown && <button className="btn btn-sm more-btn" onClick={() => setAllShown((n) => n + 240)}>Xem thêm ({nf(photos.length - allShown)} ảnh)</button>}
+                </>
+              )}
+            </section>
           )}
         </section>
-      )}
+
+        <aside className="detail-side">
+          <div className="panel side-card">
+            <h2>Gửi cho khách</h2>
+            <div className="linkbox"><span>{link.replace(/^https?:\/\//, "")}</span><button className="btn btn-sm btn-primary" onClick={async () => { await copyText(album.password ? `${link}\nMật khẩu: ${album.password}` : link); toast.show("Đã copy link gửi khách"); }}>Copy</button></div>
+            <dl className="facts">
+              <dt>Mật khẩu</dt><dd>{album.password || "Không"}</dd>
+              <dt>Giới hạn chọn</dt><dd>{album.max_selections ? `${album.max_selections} ảnh` : "Không giới hạn"}</dd>
+              <dt>Tải về</dt><dd>{album.allow_download ? (album.download_quality === "full" ? "Cho phép, bản gốc" : `Cho phép, ${album.download_quality}px`) : "Không cho tải"}</dd>
+              {album.expires_at && <><dt>Tự ẩn</dt><dd>{dateVN(album.expires_at)}</dd></>}
+            </dl>
+            <Link className="btn" to={`/album/${id}/sua`}>Sửa cài đặt album</Link>
+          </div>
+          <div className="panel side-card">
+            <h2>RAW cho hậu kỳ</h2>
+            {album.nas_folder ? (
+              <>
+                <p className="small muted">Thư mục trên NAS</p>
+                <p className="codebox">{album.nas_folder}</p>
+              </>
+            ) : <p className="small muted">Chưa có thư mục NAS. Bấm Sửa cài đặt album để thêm, app Copy RAW sẽ tự chép khi khách gửi.</p>}
+            {raw && <p className={`small raw-${raw.tone}`} role="status">{raw.text}</p>}
+          </div>
+        </aside>
+      </div>
       {toast.node}
     </main>
   );
 }
 
-function PickList({ bases, kind, max, photoFor, codes, onCopy, filterHref, commentCount, onReset }: {
+function PickList({ bases, kind, max, photoFor, codes, onCopy, filterHref, commentCount, onReset, onReopen, missing }: {
   bases: string[]; kind: string; max: number | null; photoFor: (b: string) => Photo | undefined; codes: (b: string[]) => string[];
   onCopy: (t: string) => void; filterHref: string; commentCount: (b: string) => number; onReset: () => void;
+  onReopen?: () => void; missing: Set<string>;
 }) {
   if (bases.length === 0) {
     return <div className="state"><p>Khách chưa {kind} ảnh nào. Gửi link album cho khách, ảnh khách {kind} sẽ hiện ở đây.</p></div>;
@@ -184,6 +230,7 @@ function PickList({ bases, kind, max, photoFor, codes, onCopy, filterHref, comme
         <p className="small"><span className="num">{nf(bases.length)}</span>{max ? `/${max}` : ""} ảnh khách đã {kind}</p>
         <div className="head-actions">
           <button className="btn btn-sm" onClick={() => onCopy(list.join("\n"))}>Copy mã ảnh</button>
+          {onReopen && <button className="btn btn-sm" onClick={onReopen}>Cho khách chọn tiếp</button>}
           <Link className="btn btn-sm" to={filterHref}>Lọc file RAW trên máy</Link>
           <button className="btn btn-sm btn-quiet" onClick={onReset}>Xoá lựa chọn của khách</button>
         </div>
@@ -194,7 +241,10 @@ function PickList({ bases, kind, max, photoFor, codes, onCopy, filterHref, comme
           const n = commentCount(b);
           return (
             <li key={b}>
-              {p ? <img src={img(p.drive_id, 300)} alt="" loading="lazy" /> : <span className="missing">Ảnh đã bị xoá khỏi Drive</span>}
+              <div className="pick-frame">
+                {p ? <img src={img(p.drive_id, 300)} alt="" loading="lazy" {...fadeIn} /> : <span className="missing">Ảnh đã bị xoá khỏi Drive</span>}
+                {missing.has(list[i].toLowerCase()) && <span className="badge-warn">Thiếu RAW</span>}
+              </div>
               <span className="small">{list[i]}{n ? `, ${n} bình luận` : ""}</span>
             </li>
           );

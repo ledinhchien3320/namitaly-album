@@ -60,3 +60,9 @@ async function zipPart(
   const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
   save(blob, zipName.replace(/[\\/:*?"<>|]+/g, " ").trim() + ".zip");
 }
+
+/** Fades a thumbnail in once its bytes arrive; also catches images the browser had cached before React attached onLoad. */
+export const fadeIn = {
+  onLoad: (e: { currentTarget: HTMLImageElement }) => e.currentTarget.classList.add("is-loaded"),
+  ref: (el: HTMLImageElement | null) => { if (el?.complete && el.naturalWidth) el.classList.add("is-loaded"); },
+};

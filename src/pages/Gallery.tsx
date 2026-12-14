@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
-import { downloadOne, downloadZip, img } from "../lib/drive";
+import { downloadOne, downloadZip, fadeIn, img } from "../lib/drive";
 import { useToast } from "../components/Toast";
 
 type Kind = "original" | "edited";
@@ -34,8 +34,7 @@ export default function Gallery() {
   const [zip, setZip] = useState<{ done: number; total: number } | null>(null);
   const [tried, setTried] = useState(false);
   const defaultView = useRef<View>("original");
-  // sizes Drive did not give us are measured once each frame loads, so portraits are not cropped to landscape
-  const [ratios, setRatios] = useState<Record<string, number>>({});
+  const [q, setQ] = useState("");
   const toast = useToast();
 
   const load = useCallback(async (password: string) => {
@@ -167,14 +166,14 @@ export default function Gallery() {
     else { setSubmittedAt(new Date().toISOString()); toast.show("Đã gửi lựa chọn cho studio"); }
   };
 
-  const downloadAll = async () => {
-    if (list.length === 0) return;
-    const label = { edited: "anh chinh sua", original: "anh goc", liked: "anh da thich", selected: "anh da chon", comments: "anh co binh luan" }[current];
-    setZip({ done: 0, total: list.length });
-    try { await downloadZip(list.map((p) => ({ drive_id: p.id, name: p.name })), `${album.title} - ${label}`, album.download_quality, (done, total) => setZip({ done, total })); }
+  const downloadSet = async (items: P[], label: string) => {
+    if (items.length === 0) return;
+    setZip({ done: 0, total: items.length });
+    try { await downloadZip(items.map((p) => ({ drive_id: p.id, name: p.name })), `${album.title} - ${label}`, album.download_quality, (done, total) => setZip({ done, total })); }
     catch { toast.show("Tải chưa xong, thử lại nhé."); }
     setZip(null);
   };
+  const downloadAll = () => downloadSet(list, { edited: "anh chinh sua", original: "anh goc", liked: "anh da thich", selected: "anh da chon", comments: "anh co binh luan" }[current]);
 
   const views: [View, string, number][] = [
     ...(hasEdited ? [["edited", "Ảnh đã chỉnh", byKind.edited.size] as [View, string, number]] : []),
@@ -183,77 +182,120 @@ export default function Gallery() {
     ["selected", "Đã chọn", selectedCount],
     ...(comments.length ? [["comments", "Có bình luận", commentBases.size] as [View, string, number]] : []),
   ];
+  const needle = q.trim().toLowerCase();
+  const visible = needle ? list.filter((p) => p.name.toLowerCase().includes(needle)) : list;
+  const tel = studio.hotline ? `tel:${studio.hotline.replace(/\s/g, "")}` : null;
+  const pct = album.max_selections ? Math.min(100, Math.round((selectedCount / album.max_selections) * 100)) : null;
+  const toGrid = () => document.getElementById("anh")?.scrollIntoView({ behavior: "smooth" });
 
   return (
     <div className="gallery">
-      <header className="g-hero">
-        {album.cover && <img src={img(album.cover, 2000)} srcSet={`${img(album.cover, 1000)} 1000w, ${img(album.cover, 2000)} 2000w`} sizes="100vw" alt="" />}
-        <div className="g-hero-text">
-          {studio.logo ? <img className="g-logo" src={studio.logo} alt={studio.name} /> : <p className="wordmark static on-photo">{studio.name}</p>}
-          <h1>{album.title}</h1>
-          <p>{album.notes || (hasEdited ? `${byKind.edited.size.toLocaleString("vi-VN")} ảnh đã chỉnh sửa, sẵn sàng để xem và tải về.` : `Bấm Chọn ở những tấm bạn ưng; studio sẽ thấy ngay danh sách.`)}</p>
+      <header className="g-top">
+        <div className="g-wrap g-top-inner">
+          {studio.logo ? <img className="g-logo" src={studio.logo} alt={studio.name} /> : <span className="wordmark">{studio.name}</span>}
+          {tel && <a className="btn btn-sm" href={tel}>Gọi studio</a>}
         </div>
       </header>
 
-      <nav className="g-views" aria-label="Xem ảnh">
-        <div className="g-views-inner">
-          {views.map(([k, l, n]) => (
-            <button key={k} className="tab" aria-pressed={current === k} onClick={() => setView(k)}>{l} <span className="num">{n.toLocaleString("vi-VN")}</span></button>
-          ))}
+      <section className="g-wrap g-hero">
+        <div className="g-hero-text">
+          <p className="g-kicker" style={{ ["--i" as string]: 0 }}>{hasEdited ? "Album ảnh cưới, đã có ảnh chỉnh" : "Album ảnh cưới"}</p>
+          <h1 style={{ ["--i" as string]: 1 }}>{album.title}</h1>
+          <p className="g-note" style={{ ["--i" as string]: 2 }}>{album.notes || (hasEdited ? "Ảnh đã chỉnh sửa sẵn sàng để xem và tải về. Bấm vào ảnh để xem lớn." : "Bấm vào ảnh để xem lớn, bấm Chọn ở những tấm ưng ý, xong thì bấm Gửi lựa chọn.")}</p>
+          <dl className="g-stats" style={{ ["--i" as string]: 3 }}>
+            <div><dt>ảnh gốc</dt><dd className="num">{byKind.original.size.toLocaleString("vi-VN")}</dd></div>
+            {hasEdited && <div><dt>ảnh đã chỉnh</dt><dd className="num">{byKind.edited.size.toLocaleString("vi-VN")}</dd></div>}
+            <div><dt>đã chọn</dt><dd className="num">{selectedCount}{album.max_selections ? <span className="g-of">/{album.max_selections}</span> : null}</dd></div>
+          </dl>
+          <div className="g-cta" style={{ ["--i" as string]: 4 }}>
+            <button className="btn btn-primary btn-lg" onClick={toGrid}>{locked ? "Xem ảnh" : "Bắt đầu chọn ảnh"}</button>
+            {hasEdited && album.allow_download && (
+              <button className="btn btn-lg" onClick={() => downloadSet([...byKind.edited.values()].sort((a, b) => a.name.localeCompare(b.name)), "anh chinh sua")} disabled={Boolean(zip)}>Tải ảnh đã chỉnh</button>
+            )}
+          </div>
+        </div>
+        <div className="g-cover">
+          {album.cover ? <img src={img(album.cover, 1600)} srcSet={`${img(album.cover, 1000)} 1000w, ${img(album.cover, 1600)} 1600w, ${img(album.cover, 2400)} 2400w`} sizes="(max-width: 60rem) 100vw, 50vw" alt="" fetchPriority="high" /> : <span />}
+        </div>
+      </section>
+
+      <nav className="g-bar" aria-label="Xem ảnh" id="anh">
+        <div className="g-wrap g-bar-inner">
+          <div className="seg" role="tablist">
+            {views.map(([k, l, n]) => (
+              <button key={k} role="tab" aria-selected={current === k} className="seg-item" onClick={() => setView(k)}>{l} <span className="num">{n.toLocaleString("vi-VN")}</span></button>
+            ))}
+          </div>
+          <label className="search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+            <span className="visually-hidden">Tìm mã ảnh</span>
+            <input type="search" placeholder="Tìm mã ảnh" value={q} onChange={(e) => setQ(e.target.value)} />
+          </label>
         </div>
       </nav>
 
-      {locked && <p className="g-banner">Bạn đã gửi {selectedCount} ảnh đã chọn cho studio. Muốn đổi, nhắn studio mở lại giúp bạn.</p>}
+      {locked && <p className="g-wrap g-banner">Bạn đã gửi {selectedCount} ảnh đã chọn cho studio. Muốn đổi, nhắn studio mở lại giúp bạn.</p>}
 
-      <main className="g-main">
-        {list.length === 0 ? (
+      <main className="g-wrap g-main">
+        {visible.length === 0 ? (
           <div className="state">
-            <p>{current === "selected" ? "Bạn chưa chọn ảnh nào. Bấm Chọn trên ảnh bạn muốn lấy." : current === "liked" ? "Bạn chưa thích ảnh nào. Bấm tim để đánh dấu ảnh ưng ý." : "Chưa có ảnh ở đây."}</p>
+            <p>{needle ? `Không có ảnh nào có mã "${q.trim()}".` : current === "selected" ? "Bạn chưa chọn ảnh nào. Bấm Chọn trên ảnh bạn muốn lấy." : current === "liked" ? "Bạn chưa thích ảnh nào. Bấm tim để đánh dấu ảnh ưng ý." : "Chưa có ảnh ở đây."}</p>
           </div>
         ) : (
-          <ul className="justified">
-            {list.slice(0, shown).map((p, i) => {
-              const ar = p.w && p.h ? p.w / p.h : ratios[p.id] ?? 1.5;
+          <ul className="grid">
+            {visible.slice(0, shown).map((p, i) => {
               const m = marks[p.base] ?? [false, false];
+              const code = p.name.replace(/\.[^.]+$/, "");
               return (
-                <li key={p.kind + p.id} style={{ flexGrow: ar, flexBasis: `calc(var(--row-h) * ${ar})`, aspectRatio: String(ar) }} className={m[1] ? "is-picked" : ""}>
-                  <button className="tile" onClick={() => setOpen(i)} aria-label={`Xem ảnh ${p.name}`}>
+                <li key={p.kind + p.id} className={"tile" + (m[1] ? " is-picked" : "")}>
+                  <button className="tile-open" onClick={() => setOpen(list.indexOf(p))} aria-label={`Xem ảnh ${code}`}>
                     <img src={img(p.id, 600)} alt="" loading={i < 12 ? "eager" : "lazy"} decoding="async"
-                      onLoad={p.w ? undefined : (e) => { const t = e.currentTarget; if (t.naturalHeight) { const r = t.naturalWidth / t.naturalHeight; setRatios((m) => (m[p.id] ? m : { ...m, [p.id]: r })); } }} />
+                      {...fadeIn} />
                   </button>
                   <div className="tile-bar">
-                    <span className="tile-name">{p.name.replace(/\.[^.]+$/, "")}{commentBases.has(p.base) ? ", có bình luận" : ""}</span>
-                    <button className="icon-btn" aria-pressed={m[0]} aria-label={m[0] ? "Bỏ thích" : "Thích"} onClick={() => setMark(p.base, 0)}><Heart on={m[0]} /></button>
-                    <button className="pick-btn" aria-pressed={m[1]} disabled={locked && !m[1]} onClick={() => setMark(p.base, 1)}>{m[1] ? "Đã chọn" : "Chọn"}</button>
+                    <span className="tile-name">{code}{commentBases.has(p.base) ? ", có ghi chú" : ""}</span>
+                    <button className="tile-like" aria-pressed={m[0]} aria-label={m[0] ? "Bỏ thích" : "Thích"} onClick={() => setMark(p.base, 0)}><Heart on={m[0]} /></button>
+                    <button className="tile-pick" aria-pressed={m[1]} aria-label={m[1] ? "Bỏ chọn" : "Chọn"} disabled={locked && !m[1]} onClick={() => setMark(p.base, 1)}>
+                      <span className="tile-pick-dot" aria-hidden="true">{m[1] ? "✓" : ""}</span><span className="tile-pick-text">{m[1] ? "Đã chọn" : "Chọn"}</span>
+                    </button>
                   </div>
                 </li>
               );
             })}
           </ul>
         )}
+        {visible.length > shown && <p className="g-more muted small">Đang hiện {shown.toLocaleString("vi-VN")} / {visible.length.toLocaleString("vi-VN")} ảnh. Kéo xuống để xem tiếp.</p>}
         <div ref={sentinel} aria-hidden />
       </main>
 
-      <footer className="g-foot">
-        <p className="wordmark static">{studio.name}</p>
-        <ul>
-          {studio.hotline && <li><a href={`tel:${studio.hotline.replace(/\s/g, "")}`}>{studio.hotline}</a></li>}
-          {studio.zalo && <li><a href={`https://zalo.me/${studio.zalo.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">Zalo</a></li>}
-          {studio.facebook && <li><a href={studio.facebook} target="_blank" rel="noreferrer">Facebook</a></li>}
-          {studio.website && <li><a href={studio.website} target="_blank" rel="noreferrer">Website</a></li>}
-          {studio.address && <li>{studio.address}</li>}
-        </ul>
-      </footer>
-
-      <div className="g-dock" role="region" aria-label="Lựa chọn của bạn">
-        <p><span className="num">{selectedCount}</span>{album.max_selections ? `/${album.max_selections}` : ""} ảnh đã chọn</p>
-        {album.allow_download && list.length > 0 && (
-          <button className="btn btn-sm on-dark" onClick={downloadAll} disabled={Boolean(zip)}>
-            {zip ? `Đang tải ${zip.done}/${zip.total}` : `Tải ${list.length.toLocaleString("vi-VN")} ảnh`}
-          </button>
-        )}
-        {!locked && selectedCount > 0 && <button className="btn btn-sm btn-light" onClick={submitPicks}>Gửi lựa chọn</button>}
+      <div className="g-dock-wrap">
+        <div className="g-dock" role="region" aria-label="Lựa chọn của bạn">
+          <div className="g-dock-count">
+            <p><b className="num">{selectedCount}</b>{album.max_selections ? ` / ${album.max_selections}` : ""} ảnh đã chọn</p>
+            {pct !== null && <div className="g-meter" aria-hidden="true"><span style={{ transform: `scaleX(${pct / 100})` }} /></div>}
+          </div>
+          {selectedCount > 0 && current !== "selected" && <button className="btn btn-sm on-dark hide-sm" onClick={() => setView("selected")}>Xem ảnh đã chọn</button>}
+          {album.allow_download && visible.length > 0 && (locked || selectedCount === 0) && (
+            <button className="btn btn-sm on-dark" onClick={downloadAll} disabled={Boolean(zip)}>
+              {zip ? `Đang tải ${zip.done}/${zip.total}` : `Tải ${visible.length.toLocaleString("vi-VN")} ảnh`}
+            </button>
+          )}
+          {!locked && selectedCount > 0 && <button className="btn btn-sm btn-light" onClick={submitPicks}>Gửi lựa chọn</button>}
+        </div>
       </div>
+
+      <footer className="g-foot">
+        <div className="g-wrap g-foot-inner">
+          <span className="wordmark">{studio.name}</span>
+          <ul>
+            {studio.address && <li>{studio.address}</li>}
+            {studio.hotline && tel && <li><a href={tel}>{studio.hotline}</a></li>}
+            {studio.zalo && <li><a href={`https://zalo.me/${studio.zalo.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">Zalo</a></li>}
+            {studio.facebook && <li><a href={studio.facebook} target="_blank" rel="noreferrer">Facebook</a></li>}
+            {studio.website && <li><a href={studio.website} target="_blank" rel="noreferrer">Website</a></li>}
+          </ul>
+        </div>
+      </footer>
 
       {open !== null && open >= 0 && list[open] && (
         <Lightbox
@@ -287,7 +329,7 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, comm
   const pair = other(p);
   const [compare, setCompare] = useState(false);
   const [split, setSplit] = useState(50);
-  const [panel, setPanel] = useState(false);
+  const [panel, setPanel] = useState(() => window.matchMedia("(min-width: 1100px)").matches);
   const [name, setName] = useState(() => localStorage.getItem("nmt-name") ?? "");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -331,63 +373,71 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, comm
   const edited = pair && p.kind === "original" ? pair : p.kind === "edited" ? p : undefined;
 
   return (
-    <div className="lb" role="dialog" aria-modal="true" aria-label={`Ảnh ${p.name}`} ref={dialog} tabIndex={-1}>
-      <div className="lb-top">
-        <span className="small">{p.name.replace(/\.[^.]+$/, "")}{p.kind === "edited" ? ", đã chỉnh" : ""} <span className="lb-count num">{index + 1}/{list.length}</span></span>
-        <button className="icon-btn on-dark" onClick={() => setIndex(null)} aria-label="Đóng">
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="1.6" /></svg>
-        </button>
-      </div>
+    <div className={"lb" + (panel ? " has-panel" : "")} role="dialog" aria-modal="true" aria-label={`Ảnh ${p.name}`} ref={dialog} tabIndex={-1}>
+      <div className="lb-main">
+        <div className="lb-top">
+          <p><b>{p.name.replace(/\.[^.]+$/, "")}</b> <span className="lb-count">{p.kind === "edited" ? "Ảnh đã chỉnh" : "Ảnh gốc"}, <span className="num">{index + 1} / {list.length}</span></span></p>
+          <button className="icon-btn" onClick={() => setIndex(null)} aria-label="Đóng">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" /></svg>
+          </button>
+        </div>
 
-      <div
-        className="lb-stage"
-        onPointerDown={(e) => { if (!compare) startX.current = e.clientX; }}
-        onPointerUp={(e) => { if (startX.current !== null) { const dx = e.clientX - startX.current; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); } startX.current = null; }}
-      >
-        {compare && original && edited ? (
-          <div className="compare">
-            <img src={img(edited.id, 1600)} alt="Ảnh đã chỉnh" draggable={false} />
-            <img src={img(original.id, 1600)} alt="Ảnh gốc" draggable={false} style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} />
-            <span className="compare-line" style={{ left: `${split}%` }} aria-hidden />
-            <span className="compare-tag compare-tag-l small">Gốc</span>
-            <span className="compare-tag compare-tag-r small">Đã chỉnh</span>
-            <input className="compare-range" type="range" min={0} max={100} value={split} onChange={(e) => setSplit(Number(e.target.value))} aria-label="Kéo để so sánh ảnh gốc và ảnh đã chỉnh" />
-          </div>
-        ) : (
-          <img key={p.id} src={img(p.id, 1600)} srcSet={`${img(p.id, 1000)} 1000w, ${img(p.id, 1600)} 1600w, ${img(p.id, 2400)} 2400w`} sizes="100vw" alt="" draggable={false} />
-        )}
-        {index > 0 && <button className="lb-nav lb-prev" onClick={() => go(-1)} aria-label="Ảnh trước"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg></button>}
-        {index < list.length - 1 && <button className="lb-nav lb-next" onClick={() => go(1)} aria-label="Ảnh sau"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg></button>}
-      </div>
+        <div
+          className="lb-stage"
+          onPointerDown={(e) => { if (!compare) startX.current = e.clientX; }}
+          onPointerUp={(e) => { if (startX.current !== null) { const dx = e.clientX - startX.current; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); } startX.current = null; }}
+        >
+          {compare && original && edited ? (
+            <div className="compare">
+              <img src={img(edited.id, 1600)} alt="Ảnh đã chỉnh" draggable={false} />
+              <img src={img(original.id, 1600)} alt="Ảnh gốc" draggable={false} style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} />
+              <span className="compare-line" style={{ left: `${split}%` }} aria-hidden />
+              <span className="compare-tag compare-tag-l">Gốc</span>
+              <span className="compare-tag compare-tag-r">Đã chỉnh</span>
+              <input className="compare-range" type="range" min={0} max={100} value={split} onChange={(e) => setSplit(Number(e.target.value))} aria-label="Kéo để so sánh ảnh gốc và ảnh đã chỉnh" />
+            </div>
+          ) : (
+            <img key={p.id} className="lb-photo" src={img(p.id, 1600)} srcSet={`${img(p.id, 1000)} 1000w, ${img(p.id, 1600)} 1600w, ${img(p.id, 2400)} 2400w`} sizes="100vw" alt="" draggable={false} />
+          )}
+          {index > 0 && <button className="lb-nav lb-prev" onClick={() => go(-1)} aria-label="Ảnh trước"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" /></svg></button>}
+          {index < list.length - 1 && <button className="lb-nav lb-next" onClick={() => go(1)} aria-label="Ảnh sau"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" strokeWidth="2" /></svg></button>}
+        </div>
 
-      <div className="lb-bar">
-        <button className="lb-act" aria-pressed={m[0]} onClick={() => setMark(p.base, 0)}><Heart on={m[0]} /> {m[0] ? "Đã thích" : "Thích"}</button>
-        <button className="lb-act lb-pick" aria-pressed={m[1]} onClick={() => setMark(p.base, 1)}>{m[1] ? "Đã chọn" : "Chọn ảnh này"}</button>
-        <button className="lb-act" aria-expanded={panel} onClick={() => setPanel(!panel)}>Bình luận{thread.length ? ` (${thread.length})` : ""}</button>
-        {original && edited && <button className="lb-act" aria-pressed={compare} onClick={() => setCompare(!compare)}>So sánh</button>}
-        {album.allow_download && (
-          <button className="lb-act" onClick={() => downloadOne(p.id, p.name, album.download_quality).catch(() => toast("Tải chưa được, thử lại nhé."))}>Tải về</button>
-        )}
+        <div className="lb-bar">
+          <button className="lb-act" aria-pressed={m[0]} onClick={() => setMark(p.base, 0)}><Heart on={m[0]} /> {m[0] ? "Đã thích" : "Thích"}</button>
+          <button className="lb-act lb-pick" aria-pressed={m[1]} onClick={() => setMark(p.base, 1)}>{m[1] ? "✓ Đã chọn ảnh này" : "Chọn ảnh này"}</button>
+          {original && edited && <button className="lb-act" aria-pressed={compare} onClick={() => setCompare(!compare)}>So sánh trước / sau</button>}
+          <button className="lb-act" aria-expanded={panel} onClick={() => setPanel(!panel)}>Ghi chú{thread.length ? ` (${thread.length})` : ""}</button>
+          {album.allow_download && (
+            <button className="lb-act" onClick={() => downloadOne(p.id, p.name, album.download_quality).catch(() => toast("Tải chưa được, thử lại nhé."))}>Tải về</button>
+          )}
+        </div>
       </div>
 
       {panel && (
-        <aside className="lb-panel" aria-label="Bình luận về ảnh này">
-          {thread.length === 0 ? <p className="muted small">Ghi chú cho studio về tấm này, ví dụ: làm mịn da, xoá người phía sau.</p> : (
-            <ol className="msgs">
-              {thread.map((c) => (
-                <li key={c.id} className={c.author === "studio" ? "msg msg-studio" : "msg"}>
-                  <p className="small muted">{c.author === "studio" ? "Studio" : c.name || "Bạn"}</p>
-                  <p>{c.body}</p>
-                </li>
-              ))}
-            </ol>
-          )}
-          <form onSubmit={send} className="comment-form">
+        <aside className="lb-panel" aria-label="Ghi chú cho studio">
+          <div className="lb-panel-head">
+            <h2>Ghi chú cho studio</h2>
+            <p>Nhắn riêng cho tấm này, ví dụ chỉnh da, xoá người phía sau.</p>
+            <button className="icon-btn lb-panel-close" onClick={() => setPanel(false)} aria-label="Đóng ghi chú">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" /></svg>
+            </button>
+          </div>
+          <ol className="lb-thread">
+            {thread.length === 0 && <li className="lb-empty">Chưa có ghi chú nào cho tấm này.</li>}
+            {thread.map((c) => (
+              <li key={c.id} className={c.author === "studio" ? "bubble bubble-studio" : "bubble"}>
+                <p className="bubble-who">{c.author === "studio" ? "Studio" : c.name || "Bạn"}</p>
+                <p>{c.body}</p>
+              </li>
+            ))}
+          </ol>
+          <form onSubmit={send} className="lb-form">
             <label className="visually-hidden" htmlFor="cm-name">Tên của bạn</label>
             <input id="cm-name" placeholder="Tên của bạn" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
-            <label className="visually-hidden" htmlFor="cm-body">Bình luận</label>
-            <textarea id="cm-body" rows={2} placeholder="Viết bình luận" value={body} onChange={(e) => setBody(e.target.value)} maxLength={2000} />
-            <button className="btn btn-sm btn-light" disabled={busy || !body.trim()}>{busy ? "Đang gửi…" : "Gửi"}</button>
+            <label className="visually-hidden" htmlFor="cm-body">Ghi chú</label>
+            <textarea id="cm-body" rows={3} placeholder="Viết ghi chú" value={body} onChange={(e) => setBody(e.target.value)} maxLength={2000} />
+            <button className="btn btn-light" disabled={busy || !body.trim()}>{busy ? "Đang gửi…" : "Gửi ghi chú"}</button>
           </form>
         </aside>
       )}

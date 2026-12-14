@@ -6,12 +6,12 @@ import { albumStatus, copyText, customerLink, dateVN, nf, rawStatus } from "../l
 import { useToast } from "../components/Toast";
 
 const FILTERS = [
-  { key: "all", label: "Tất cả" },
+  { key: "all", label: "Tất cả album" },
   { key: "new", label: "Chờ khách chọn" },
-  { key: "selecting", label: "Khách đang chọn" },
   { key: "submitted", label: "Khách đã gửi" },
-  { key: "comments", label: "Có bình luận" },
+  { key: "raw", label: "RAW cần xem lại" },
 ] as const;
+const rawNeedsLook = (a: AlbumOverview) => { const r = rawStatus(a); return r?.tone === "warn"; };
 
 export default function Albums() {
   const [params, setParams] = useSearchParams();
@@ -39,40 +39,50 @@ export default function Albums() {
     const needle = q.trim().toLowerCase();
     return rows.filter((a) => {
       if (needle && !a.title.toLowerCase().includes(needle)) return false;
-      if (filter === "comments") return a.comment_count > 0;
+      if (filter === "raw") return rawNeedsLook(a);
+      if (filter === "new") return ["new", "selecting", "delivered"].includes(albumStatus(a).key);
       if (filter !== "all") return albumStatus(a).key === filter;
       return true;
     });
   }, [rows, q, filter]);
 
   const counts = useMemo(() => {
-    const c: Record<string, number> = { all: rows?.length ?? 0, comments: 0 };
+    const c: Record<string, number> = { all: rows?.length ?? 0, new: 0, submitted: 0, raw: 0 };
     for (const a of rows ?? []) {
-      const k = albumStatus(a).key; c[k] = (c[k] ?? 0) + 1;
-      if (a.comment_count > 0) c.comments++;
+      const k = albumStatus(a).key;
+      if (k === "submitted") c.submitted++; else if (k !== "empty") c.new++;
+      if (rawNeedsLook(a)) c.raw++;
     }
     return c;
   }, [rows]);
 
   return (
     <main className="container page">
-      <div className="page-head">
-        <h1>Album</h1>
-        <Link to="/album/moi" className="btn btn-primary">Tạo album</Link>
+      <div className="page-head rise">
+        <div>
+          <h1>Album</h1>
+          <p className="muted small">Ảnh nằm trên Google Drive của tiệm. Khách chọn xong, RAW tự về phòng hậu kỳ.</p>
+        </div>
+        <Link to="/album/moi" className="btn btn-primary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>Tạo album</Link>
       </div>
 
-      <div className="toolbar">
-        <div className="tabs" role="tablist" aria-label="Lọc theo trạng thái">
-          {FILTERS.map((f) => (
-            <button key={f.key} role="tab" aria-selected={filter === f.key} className="tab" onClick={() => setParam("loc", f.key)}>
-              {f.label} <span className="num">{nf(counts[f.key] ?? 0)}</span>
-            </button>
-          ))}
-        </div>
+      <div className="stat-cards rise" role="tablist" aria-label="Lọc theo trạng thái">
+        {FILTERS.map((f) => (
+          <button key={f.key} role="tab" aria-selected={filter === f.key} className={"stat-card" + (f.key === "raw" && counts.raw ? " is-warn" : "")} onClick={() => setParam("loc", f.key)}>
+            <span className="small muted">{f.label}</span>
+            <span className="stat-num num">{nf(counts[f.key] ?? 0)}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="panel rise">
+      <div className="panel-head">
         <label className="search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
           <span className="visually-hidden">Tìm album</span>
-          <input type="search" placeholder="Tìm theo tên cặp đôi" value={q} onChange={(e) => setParam("q", e.target.value)} />
+          <input type="search" placeholder="Tìm tên cặp đôi" value={q} onChange={(e) => setParam("q", e.target.value)} />
         </label>
+        <span className="small muted">Mới nhất trước</span>
       </div>
 
       {error && (
@@ -84,7 +94,7 @@ export default function Albums() {
 
       {!rows && !error && (
         <ul className="ledger" aria-busy="true">
-          {Array.from({ length: 6 }, (_, i) => <li key={i} className="ledger-row skeleton"><span className="sk-thumb" /><span className="sk-line" /></li>)}
+          {Array.from({ length: 5 }, (_, i) => <li key={i} className="ledger-row skeleton"><span className="sk-thumb" /><span className="sk-line" /></li>)}
         </ul>
       )}
 
@@ -101,9 +111,12 @@ export default function Albums() {
       )}
 
       {shown.length > 0 && (
+        <div className="ledger-scroll">
         <ul className="ledger">
+          <li className="ledger-head" aria-hidden="true"><span /><span>Album</span><span>Ảnh gốc</span><span>Ảnh chỉnh</span><span>Đã chọn</span><span>Trạng thái</span><span /></li>
           {shown.map((a) => {
             const st = albumStatus(a);
+            const raw = rawStatus(a);
             return (
               <li key={a.id} className="ledger-row">
                 <Link to={`/album/${a.id}`} className="ledger-thumb" aria-hidden tabIndex={-1}>
@@ -111,30 +124,26 @@ export default function Albums() {
                 </Link>
                 <div className="ledger-main">
                   <Link to={`/album/${a.id}`} className="ledger-title">{a.title}</Link>
-                  <p className="muted small">
-                    Tạo {dateVN(a.created_at)}
-                    {a.password ? <>, có mật khẩu</> : null}
-                    {a.expires_at ? <>, hết hạn {dateVN(a.expires_at)}</> : null}
-                  </p>
+                  <p className="muted small">{dateVN(a.created_at)}{a.password ? ", có mật khẩu" : ""}</p>
                   {a.sync_error && <p className="form-error small">Lỗi đồng bộ: {a.sync_error}</p>}
-                  {(() => { const r = rawStatus(a); return r ? <p className={`small raw-${r.tone}`}>{r.text}</p> : null; })()}
                 </div>
-                <dl className="ledger-figures">
-                  <div><dt>Ảnh gốc</dt><dd className="num">{nf(a.original_count)}</dd></div>
-                  <div><dt>Ảnh chỉnh</dt><dd className="num">{nf(a.edited_count)}</dd></div>
-                  <div><dt>Đã chọn</dt><dd className="num">{nf(a.selected_count)}{a.max_selections ? `/${a.max_selections}` : ""}</dd></div>
-                  <div><dt>Bình luận</dt><dd className="num">{nf(a.comment_count)}</dd></div>
-                </dl>
-                <span className={`status status-${st.key}`}>{st.label}</span>
+                <span className="num">{nf(a.original_count)}</span>
+                <span className="num">{nf(a.edited_count)}</span>
+                <span className="num">{nf(a.selected_count)}{a.max_selections ? `/${a.max_selections}` : ""}</span>
+                <div>
+                  <span className={`pill pill-${st.key}`}>{st.label}</span>
+                  {raw && <p className={`small raw-${raw.tone}`}>{raw.tone === "ok" ? "Đã chép RAW" : raw.text.startsWith("Lỗi") ? "Lỗi chép RAW" : raw.text.split(":")[0].split(",")[0]}</p>}
+                </div>
                 <div className="ledger-actions">
                   <button className="btn btn-sm" onClick={async () => { await copyText(customerLink(a.slug)); toast.show("Đã copy link gửi khách"); }}>Copy link</button>
-                  <a className="btn btn-sm btn-quiet" href={customerLink(a.slug)} target="_blank" rel="noreferrer">Xem như khách</a>
                 </div>
               </li>
             );
           })}
         </ul>
+        </div>
       )}
+      </div>
       {toast.node}
     </main>
   );
