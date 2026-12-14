@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <script type="module" crossorigin src="/namitaly-album/assets/polyfills-Bw_c-j93.js"></script>
+
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Namitaly Studio · Album ảnh</title>
+    <meta name="description" content="Xem, chọn và tải ảnh cưới của bạn từ Namitaly Studio." />
+    <meta property="og:title" content="Album ảnh cưới · Namitaly Studio" />
+    <meta property="og:description" content="Mở link để xem, chọn và tải ảnh của bạn." />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#f1ece4" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23241a12'/%3E%3Ctext x='16' y='22' font-family='Georgia' font-size='18' fill='%23f1ece4' text-anchor='middle'%3EN%3C/text%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://lh3.googleusercontent.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500&family=Newsreader:opsz,wght@6..72,300;6..72,400&display=swap&subset=vietnamese" rel="stylesheet" />
+    <script type="module" crossorigin src="/namitaly-album/assets/index-DuteewYZ.js"></script>
+    <link rel="stylesheet" crossorigin href="/namitaly-album/assets/index-C767xbs7.css">
+    <script type="module">import.meta.url;import("_").catch(()=>1);(async function*(){})().next();if(location.protocol!="file:"){window.__vite_is_modern_browser=true}</script>
+    <script type="module">!function(){if(window.__vite_is_modern_browser)return;console.warn("vite: loading legacy chunks, syntax error above and the same error below should be ignored");var e=document.getElementById("vite-legacy-polyfill"),n=document.createElement("script");n.src=e.src,n.onload=function(){System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))},document.body.appendChild(n)}();</script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Trang này cần bật JavaScript để xem album.</noscript>
+    <!-- if the app never draws (an old browser, a blocked script, a failed download), say so instead of a blank page -->
+    <div id="boot-fail" hidden style="max-width:420px;margin:20vh auto 0;padding:0 20px;font:16px/1.5 system-ui,sans-serif;color:#2a211a;text-align:center">
+      <p style="font-size:20px;margin:0 0 8px">Trang chưa mở được</p>
+      <p style="margin:0 0 16px">Hãy tải lại trang. Nếu đang mở trong Zalo hoặc Facebook, bấm nút ba chấm rồi chọn <b>Mở bằng trình duyệt</b> (Chrome hoặc Safari).</p>
+      <button onclick="location.reload()" style="font:inherit;padding:10px 20px;border-radius:999px;border:1px solid #2a211a;background:#2a211a;color:#f1ece4">Tải lại</button>
+      <p id="boot-err" style="margin:16px 0 0;font-size:12px;color:#8a7f74"></p>
+    </div>
+    <script>
+      (function () {
+        var shown = false;
+        function fail(msg) {
+          if (shown) return;
+          var root = document.getElementById("root");
+          if (root && root.children.length) return;
+          shown = true;
+          document.getElementById("boot-fail").hidden = false;
+          if (msg) document.getElementById("boot-err").textContent = String(msg).slice(0, 200);
+        }
+        // Internet Explorer cannot run this site at all: say so at once and offer Edge, which every Windows PC has
+        if (document.documentMode) {
+          var box = document.getElementById("boot-fail");
+          box.innerHTML = '<p style="font-size:20px;margin:0 0 8px">Internet Explorer không mở được trang này</p>' +
+            '<p style="margin:0 0 16px">Microsoft đã ngừng hỗ trợ Internet Explorer. Hãy mở bằng Microsoft Edge hoặc Chrome.</p>' +
+            '<a href="microsoft-edge:' + location.href + '" style="display:inline-block;padding:10px 20px;border-radius:999px;background:#2a211a;color:#f1ece4;text-decoration:none">Mở bằng Microsoft Edge</a>';
+          box.hidden = false; shown = true; return;
+        }
+        window.addEventListener("error", function (e) { setTimeout(function () { fail(e.message || (e.target && e.target.src ? "Không tải được " + e.target.src : "")); }, 1500); }, true);
+        setTimeout(function () { fail(""); }, 12000);
+      })();
+    </script>
+    <script nomodule>!function(){var e=document,t=e.createElement("script");if(!("noModule"in t)&&"onbeforeload"in t){var n=!1;e.addEventListener("beforeload",(function(e){if(e.target===t)n=!0;else if(!e.target.hasAttribute("nomodule")||!n)return;e.preventDefault()}),!0),t.type="module",t.src=".",e.head.appendChild(t),t.remove()}}();</script>
+    <script nomodule crossorigin id="vite-legacy-polyfill" src="/namitaly-album/assets/polyfills-legacy-B_rOnq3t.js"></script>
+    <script nomodule crossorigin id="vite-legacy-entry" data-src="/namitaly-album/assets/index-legacy-D-ZKE6cW.js">System.import(document.getElementById('vite-legacy-entry').getAttribute('data-src'))</script>
+  </body>
+</html>
