@@ -10,6 +10,7 @@ export type Album = {
   password: string | null; max_selections: number | null; allow_download: boolean;
   download_quality: "full" | "2048" | "1000"; notes: string | null; cover_photo_id: string | null;
   expires_at: string | null; submitted_at: string | null; last_synced_at: string | null; sync_error: string | null;
+  nas_folder: string | null; raw_copied_at: string | null; raw_copy_note: string | null;
   created_at: string; updated_at: string;
 };
 export type AlbumOverview = Album & {

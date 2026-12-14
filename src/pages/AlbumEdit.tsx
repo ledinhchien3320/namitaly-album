@@ -65,6 +65,7 @@ export default function AlbumEdit() {
   const [quality, setQuality] = useState<Album["download_quality"]>("full");
   const [notes, setNotes] = useState("");
   const [expires, setExpires] = useState("");
+  const [nas, setNas] = useState("");
   const [busy, setBusy] = useState<"" | "saving" | "syncing">("");
   const [error, setError] = useState("");
 
@@ -77,6 +78,7 @@ export default function AlbumEdit() {
       setPassword(a.password ?? ""); setMaxSel(a.max_selections ? String(a.max_selections) : "");
       setAllowDownload(a.allow_download); setQuality(a.download_quality); setNotes(a.notes ?? "");
       setExpires(a.expires_at ? a.expires_at.slice(0, 10) : "");
+      setNas(a.nas_folder ?? "");
       setLoaded(true);
     });
   }, [id]);
@@ -95,6 +97,7 @@ export default function AlbumEdit() {
       password: password.trim() || null, max_selections: maxSel ? Number(maxSel) : null,
       allow_download: allowDownload, download_quality: quality, notes: notes.trim() || null,
       expires_at: expires ? new Date(expires + "T23:59:59+07:00").toISOString() : null,
+      nas_folder: nas.trim().replace(/^"|"$/g, "") || null,
     };
     setBusy("saving");
     const res = editing
@@ -127,6 +130,15 @@ export default function AlbumEdit() {
 
         <FolderList label="Ảnh gốc" hint="Thư mục JPG khách xem để chọn. Bật chia sẻ “Bất kỳ ai có đường liên kết” trên Drive." rows={orig} setRows={setOrig} />
         <FolderList label="Ảnh đã chỉnh" hint="Có thể để trống và thêm sau khi chỉnh xong. Giữ nguyên tên file như ảnh gốc để khách so sánh được." rows={edited} setRows={setEdited} />
+
+        <fieldset className="fieldset">
+          <legend>RAW cho hậu kỳ</legend>
+          <label className="field">
+            <span>Thư mục ảnh trên NAS</span>
+            <input value={nas} onChange={(e) => setNas(e.target.value)} placeholder={"\\\\NAS2\\2026-12\\SUOT_PHUONG"} spellCheck={false} autoComplete="off" />
+          </label>
+          <p className="muted small">Thư mục của cặp đôi, chứa các thư mục thẻ nhớ. Khi khách bấm Gửi lựa chọn, app Copy RAW ở phòng hậu kỳ tự tìm RAW trong đây và chép sang thư mục hậu kỳ.</p>
+        </fieldset>
 
         <fieldset className="fieldset">
           <legend>Quyền của khách</legend>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { supabase, type AlbumOverview } from "../lib/supabase";
 import { img } from "../lib/drive";
-import { albumStatus, copyText, customerLink, dateVN, nf } from "../lib/format";
+import { albumStatus, copyText, customerLink, dateVN, nf, rawStatus } from "../lib/format";
 import { useToast } from "../components/Toast";
 
 const FILTERS = [
@@ -117,6 +117,7 @@ export default function Albums() {
                     {a.expires_at ? <>, hết hạn {dateVN(a.expires_at)}</> : null}
                   </p>
                   {a.sync_error && <p className="form-error small">Lỗi đồng bộ: {a.sync_error}</p>}
+                  {(() => { const r = rawStatus(a); return r ? <p className={`small raw-${r.tone}`}>{r.text}</p> : null; })()}
                 </div>
                 <dl className="ledger-figures">
                   <div><dt>Ảnh gốc</dt><dd className="num">{nf(a.original_count)}</dd></div>

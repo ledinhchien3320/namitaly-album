@@ -326,3 +326,8 @@ details summary:focus-visible { outline: 2px solid var(--color-focus); outline-o
 .compare-tag-l { left: var(--space-sm); } .compare-tag-r { right: var(--space-sm); }
 .compare-range { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
 .compare-range:focus-visible + * { outline: 2px solid var(--color-on-scrim); }
+
+/* what the Copy RAW app reported for an album */
+.raw-ok { color: var(--color-success); }
+.raw-wait { color: var(--color-muted); }
+.raw-warn { color: var(--color-danger); }

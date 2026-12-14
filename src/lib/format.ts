@@ -16,6 +16,15 @@ export function albumStatus(a: AlbumOverview): Status {
   return { key: "new", label: "Chờ khách chọn" };
 }
 
+/** What the Copy RAW app has done with this album's picks, for the staff screens. */
+export function rawStatus(a: { submitted_at: string | null; nas_folder: string | null; raw_copied_at: string | null; raw_copy_note: string | null }) {
+  if (!a.submitted_at) return null;
+  if (!a.nas_folder) return { tone: "warn" as const, text: "Chưa có thư mục NAS nên chưa chép RAW" };
+  if (!a.raw_copied_at || a.raw_copied_at < a.submitted_at) return { tone: "wait" as const, text: "Chờ app Copy RAW chép" };
+  const short = (a.raw_copy_note ?? "").startsWith("Thiếu") || (a.raw_copy_note ?? "").startsWith("Lỗi");
+  return { tone: short ? ("warn" as const) : ("ok" as const), text: `${a.raw_copy_note ?? "Đã chép RAW"}, lúc ${dateVN(a.raw_copied_at)}` };
+}
+
 export async function copyText(t: string) {
   try { await navigator.clipboard.writeText(t); return true; }
   catch {

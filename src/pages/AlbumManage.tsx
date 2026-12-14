@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { driveSync, fetchAll, supabase, type Album, type Comment, type Photo } from "../lib/supabase";
 import { driveFolderUrl, img } from "../lib/drive";
-import { copyText, customerLink, dateVN, nf } from "../lib/format";
+import { copyText, customerLink, dateVN, nf, rawStatus } from "../lib/format";
 import { useToast } from "../components/Toast";
 
 type Mark = { base_name: string; liked: boolean; selected: boolean };
@@ -108,6 +108,7 @@ export default function AlbumManage() {
       </div>
 
       {album.sync_error && <p className="form-error" role="alert">Lần đồng bộ trước lỗi: {album.sync_error}</p>}
+      {(() => { const r = rawStatus(album); return r ? <p className={`raw-${r.tone}`} role="status">{r.text}</p> : null; })()}
       {album.submitted_at && (
         <div className="notice">
           <p>Khách đã bấm gửi lựa chọn lúc {dateVN(album.submitted_at)}. Khách vẫn xem được nhưng không đổi lựa chọn.</p>
