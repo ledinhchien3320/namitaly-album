@@ -18,6 +18,36 @@
   <body>
     <div id="root"></div>
     <noscript>Trang này cần bật JavaScript để xem album.</noscript>
+    <!-- if the app never draws (an old browser, a blocked script, a failed download), say so instead of a blank page -->
+    <div id="boot-fail" hidden style="max-width:420px;margin:20vh auto 0;padding:0 20px;font:16px/1.5 system-ui,sans-serif;color:#2a211a;text-align:center">
+      <p style="font-size:20px;margin:0 0 8px">Trang chưa mở được</p>
+      <p style="margin:0 0 16px">Hãy tải lại trang. Nếu đang mở trong Zalo hoặc Facebook, bấm nút ba chấm rồi chọn <b>Mở bằng trình duyệt</b> (Chrome hoặc Safari).</p>
+      <button onclick="location.reload()" style="font:inherit;padding:10px 20px;border-radius:999px;border:1px solid #2a211a;background:#2a211a;color:#f1ece4">Tải lại</button>
+      <p id="boot-err" style="margin:16px 0 0;font-size:12px;color:#8a7f74"></p>
+    </div>
+    <script>
+      (function () {
+        var shown = false;
+        function fail(msg) {
+          if (shown) return;
+          var root = document.getElementById("root");
+          if (root && root.children.length) return;
+          shown = true;
+          document.getElementById("boot-fail").hidden = false;
+          if (msg) document.getElementById("boot-err").textContent = String(msg).slice(0, 200);
+        }
+        // Internet Explorer cannot run this site at all: say so at once and offer Edge, which every Windows PC has
+        if (document.documentMode) {
+          var box = document.getElementById("boot-fail");
+          box.innerHTML = '<p style="font-size:20px;margin:0 0 8px">Internet Explorer không mở được trang này</p>' +
+            '<p style="margin:0 0 16px">Microsoft đã ngừng hỗ trợ Internet Explorer. Hãy mở bằng Microsoft Edge hoặc Chrome.</p>' +
+            '<a href="microsoft-edge:' + location.href + '" style="display:inline-block;padding:10px 20px;border-radius:999px;background:#2a211a;color:#f1ece4;text-decoration:none">Mở bằng Microsoft Edge</a>';
+          box.hidden = false; shown = true; return;
+        }
+        window.addEventListener("error", function (e) { setTimeout(function () { fail(e.message || (e.target && e.target.src ? "Không tải được " + e.target.src : "")); }, 1500); }, true);
+        setTimeout(function () { fail(""); }, 12000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

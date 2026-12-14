@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./lib/auth";
 import { StaffOnly } from "./components/Shell";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles/app.css";
 
 // Hash URLs (#/a/xxxx) keep every link working on GitHub Pages, which has no server-side routing.
@@ -18,6 +19,7 @@ const Loading = () => <div className="page-loading" role="status" aria-label="Đ
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
+    <ErrorBoundary>
     <AuthProvider>
       <HashRouter>
         <Suspense fallback={<Loading />}>
@@ -37,5 +39,6 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         </Suspense>
       </HashRouter>
     </AuthProvider>
+    </ErrorBoundary>
   </React.StrictMode>,
 );

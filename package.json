@@ -19,8 +19,10 @@
   "devDependencies": {
     "@types/react": "^18.3.32",
     "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-legacy": "^5.4.3",
     "@vitejs/plugin-react": "^4.7.0",
     "deno": "^2.9.9",
+    "terser": "^5.51.4",
     "typescript": "^5.9.3",
     "vite": "^5.4.21",
     "vitest": "^2.1.9"
