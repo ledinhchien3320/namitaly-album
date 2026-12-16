@@ -1,8 +1,8 @@
 #include <winver.h>
 1 ICON "app.ico"
 1 VERSIONINFO
-FILEVERSION 1,1,0,0
-PRODUCTVERSION 1,1,0,0
+FILEVERSION 1,2,0,0
+PRODUCTVERSION 1,2,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -11,8 +11,8 @@ BEGIN
       VALUE "CompanyName", "Namitaly Studio"
       VALUE "FileDescription", "Namitaly Copy RAW"
       VALUE "ProductName", "Namitaly Copy RAW"
-      VALUE "FileVersion", "1.1.0"
-      VALUE "ProductVersion", "1.1.0"
+      VALUE "FileVersion", "1.2.0"
+      VALUE "ProductVersion", "1.2.0"
       VALUE "OriginalFilename", "CopyRAW.exe"
     END
   END

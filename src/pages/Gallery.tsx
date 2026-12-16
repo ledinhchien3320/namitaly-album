@@ -9,13 +9,18 @@ type Kind = "original" | "edited";
 type P = { kind: Kind; id: string; name: string; base: string; w: number | null; h: number | null };
 type C = { id: string; base: string; author: "customer" | "studio"; name: string | null; body: string; at: string };
 type Studio = { name: string; logo: string | null; hotline: string | null; address?: string | null; website?: string | null; facebook?: string | null; zalo?: string | null };
-type AlbumInfo = { title: string; slug: string; max_selections: number | null; allow_download: boolean; download_quality: "full" | "2048" | "1000"; notes: string | null; submitted_at: string | null; cover: string | null };
+type Cat = { key: string; name: string; quota: number };
+/** [liked, selected, category key] */
+type Mark = [boolean, boolean, (string | null)?];
+type AlbumInfo = { title: string; slug: string; max_selections: number | null; categories: Cat[] | null; allow_download: boolean; download_quality: "full" | "2048" | "1000"; notes: string | null; submitted_at: string | null; cover: string | null };
 type Resp =
-  | { status: "ok"; album: AlbumInfo; studio: Studio; photos: [Kind, string, string, string, number | null, number | null][]; marks: Record<string, [boolean, boolean]>; comments: C[] }
+  | { status: "ok"; album: AlbumInfo; studio: Studio; photos: [Kind, string, string, string, number | null, number | null][]; marks: Record<string, Mark>; comments: C[] }
   | { status: "locked"; too_many?: boolean; title: string | null; cover: string | null; studio: Studio }
   | { status: "not_found" | "expired"; studio: Studio };
 
-type View = "edited" | "original" | "liked" | "selected" | "comments";
+type View = "edited" | "original" | "liked" | "selected" | "comments" | `cat:${string}`;
+/** "Ảnh phóng" reads as "Phóng" on a 120px tile */
+const shortName = (n: string) => { const t = n.replace(/^ảnh\s+/i, ""); return t.charAt(0).toUpperCase() + t.slice(1); };
 const PAGE = 120;
 
 export default function Gallery() {
@@ -24,7 +29,8 @@ export default function Gallery() {
   const [pw, setPw] = useState(() => sessionStorage.getItem(pwKey) ?? "");
   const [data, setData] = useState<Resp | null>(null);
   const [loadError, setLoadError] = useState(false);
-  const [marks, setMarks] = useState<Record<string, [boolean, boolean]>>({});
+  const [marks, setMarks] = useState<Record<string, Mark>>({});
+  const [activeCat, setActiveCat] = useState<string>("");
   const [comments, setComments] = useState<C[]>([]);
   const [submittedAt, setSubmittedAt] = useState<string | null>(null);
   // the view and the open photo live in the URL, so the phone's back button closes a photo instead of leaving
@@ -73,6 +79,7 @@ export default function Gallery() {
       case "liked": return pick(Object.keys(marks).filter((b) => marks[b][0]));
       case "selected": return pick(Object.keys(marks).filter((b) => marks[b][1]));
       case "comments": return pick([...new Set(comments.map((c) => c.base))]);
+      default: { const k = current.slice(4); return pick(Object.keys(marks).filter((b) => marks[b][2] === k)); }
     }
   }, [current, photos, marks, comments]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -148,12 +155,46 @@ export default function Gallery() {
   const likedCount = Object.values(marks).filter((m) => m[0]).length;
   const commentBases = new Set(comments.map((c) => c.base));
   const locked = Boolean(submittedAt);
+  const cats = (album.categories ?? []).filter((c) => c.quota > 0);
+  const hasCats = cats.length > 0;
+  const catCount: Record<string, number> = {};
+  for (const m of Object.values(marks)) if (m[2]) catCount[m[2]] = (catCount[m[2]] ?? 0) + 1;
+  const quotaTotal = cats.reduce((n, c) => n + c.quota, 0);
+  const active = cats.find((c) => c.key === activeCat) ?? cats.find((c) => (catCount[c.key] ?? 0) < c.quota) ?? cats[0];
+  const missingText = cats.filter((c) => (catCount[c.key] ?? 0) < c.quota).map((c) => `${c.quota - (catCount[c.key] ?? 0)} ${c.name.toLowerCase()}`).join(", ");
+
+  const setCategory = async (base: string, key: string | null) => {
+    if (locked) { toast.show("Bạn đã gửi lựa chọn. Liên hệ studio nếu muốn đổi."); return; }
+    const prev: Mark = marks[base] ?? [false, false, null];
+    const from = prev[2] ? cats.find((c) => c.key === prev[2]) : undefined;
+    const to = key ? cats.find((c) => c.key === key) : undefined;
+    if (to && (catCount[to.key] ?? 0) >= to.quota && prev[2] !== to.key) {
+      toast.show(`${to.name} đã đủ ${to.quota} ảnh. Muốn chọn thêm, bạn liên hệ studio nhé (có phụ phí).`); return;
+    }
+    setMarks((m) => ({ ...m, [base]: [prev[0], key !== null, key] }));
+    const { data: r, error } = await supabase.rpc("public_set_category", { p_slug: slug, p_password: pw || null, p_base: base, p_category: key });
+    const res = r as { ok: boolean; reason?: string; name?: string; limit?: number } | null;
+    if (error || !res?.ok) {
+      setMarks((m) => ({ ...m, [base]: prev }));
+      if (res?.reason === "submitted") { setSubmittedAt(new Date().toISOString()); toast.show("Bạn đã gửi lựa chọn. Liên hệ studio nếu muốn đổi."); return; }
+      if (res?.reason === "locked" || res?.reason === "too_many" || res?.reason === "expired") { void load(""); return; }
+      toast.show(res?.reason === "limit" ? `${res.name} đã đủ ${res.limit} ảnh. Muốn chọn thêm, bạn liên hệ studio nhé (có phụ phí).` : "Chưa lưu được, thử lại nhé.");
+      return;
+    }
+    if (from && to && from.key !== to.key) toast.show(`Đã chuyển ảnh từ ${from.name.toLowerCase()} sang ${to.name.toLowerCase()}`);
+  };
+  /** the round button on a tile: plain albums toggle "chọn"; category albums put the photo in the active category or take it out */
+  const pickTile = (base: string) => {
+    if (!hasCats) { void setMark(base, 1); return; }
+    const cur = marks[base]?.[2] ?? null;
+    void setCategory(base, cur === active.key ? null : active.key);
+  };
 
   const setMark = async (base: string, field: 0 | 1) => {
     if (field === 1 && locked) { toast.show("Bạn đã gửi lựa chọn. Liên hệ studio nếu muốn đổi."); return; }
-    const prev = marks[base] ?? [false, false];
+    const prev: Mark = marks[base] ?? [false, false, null];
     const value = !prev[field];
-    const next: [boolean, boolean] = field === 0 ? [value, prev[1]] : [prev[0], value];
+    const next: Mark = field === 0 ? [value, prev[1], prev[2]] : [prev[0], value, prev[2]];
     setMarks((m) => ({ ...m, [base]: next }));
     const { data: r, error } = await supabase.rpc("public_set_mark", { p_slug: slug, p_password: pw || null, p_base: base, p_field: field === 0 ? "liked" : "selected", p_value: value });
     const res = r as { ok: boolean; reason?: string; limit?: number } | null;
@@ -166,9 +207,13 @@ export default function Gallery() {
   };
 
   const submitPicks = async () => {
-    if (!confirm(`Gửi ${selectedCount} ảnh đã chọn cho studio? Sau khi gửi, bạn không đổi lựa chọn được nữa.`)) return;
+    if (hasCats && missingText) { toast.show(`Bạn còn thiếu ${missingText}. Chọn đủ rồi gửi nhé.`); return; }
+    const detail = hasCats ? cats.map((c) => `${c.name}: ${catCount[c.key] ?? 0}`).join(", ") : `${selectedCount} ảnh`;
+    if (!confirm(`Gửi lựa chọn cho studio (${detail})? Sau khi gửi, bạn không đổi được nữa.`)) return;
     const { data: r, error } = await supabase.rpc("public_submit", { p_slug: slug, p_password: pw || null });
-    if (error || (r as { ok?: boolean } | null)?.ok === false) toast.show("Chưa gửi được, thử lại nhé.");
+    const sr = r as { ok?: boolean; reason?: string; missing?: { name: string; need: number }[] } | null;
+    if (sr?.reason === "incomplete") toast.show(`Bạn còn thiếu ${(sr.missing ?? []).map((x) => `${x.need} ${x.name.toLowerCase()}`).join(", ")}.`);
+    else if (error || sr?.ok === false) toast.show("Chưa gửi được, thử lại nhé.");
     else { setSubmittedAt(new Date().toISOString()); toast.show("Đã gửi lựa chọn cho studio"); }
   };
 
@@ -180,19 +225,21 @@ export default function Gallery() {
     catch { toast.show("Tải chưa xong, thử lại nhé."); }
     setZip(null);
   };
-  const downloadAll = () => downloadSet(list, { edited: "anh chinh sua", original: "anh goc", liked: "anh da thich", selected: "anh da chon", comments: "anh co binh luan" }[current]);
+  const downloadAll = () => downloadSet(list, (current.startsWith("cat:") ? "anh da chon" : ({ edited: "anh chinh sua", original: "anh goc", liked: "anh da thich", selected: "anh da chon", comments: "anh co binh luan" } as Record<string, string>)[current]));
 
   const views: [View, string, number][] = [
     ...(hasEdited ? [["edited", "Ảnh đã chỉnh", byKind.edited.size] as [View, string, number]] : []),
     ["original", hasEdited ? "Ảnh gốc" : "Tất cả ảnh", byKind.original.size],
     ["liked", "Đã thích", likedCount],
-    ["selected", "Đã chọn", selectedCount],
+    ...(hasCats
+      ? cats.map((c) => [`cat:${c.key}`, c.name, catCount[c.key] ?? 0] as [View, string, number])
+      : [["selected", "Đã chọn", selectedCount] as [View, string, number]]),
     ...(comments.length ? [["comments", "Có bình luận", commentBases.size] as [View, string, number]] : []),
   ];
   const needle = q.trim().toLowerCase();
   const visible = needle ? list.filter((p) => p.name.toLowerCase().includes(needle)) : list;
   const tel = studio.hotline ? `tel:${studio.hotline.replace(/\s/g, "")}` : null;
-  const pct = album.max_selections ? Math.min(100, Math.round((selectedCount / album.max_selections) * 100)) : null;
+  const pct = hasCats ? Math.min(100, Math.round((selectedCount / quotaTotal) * 100)) : album.max_selections ? Math.min(100, Math.round((selectedCount / album.max_selections) * 100)) : null;
   const toGrid = () => document.getElementById("anh")?.scrollIntoView({ behavior: "smooth" });
 
   return (
@@ -212,7 +259,7 @@ export default function Gallery() {
           <dl className="g-stats" style={{ ["--i" as string]: 3 }}>
             <div><dt>ảnh gốc</dt><dd className="num">{byKind.original.size.toLocaleString("vi-VN")}</dd></div>
             {hasEdited && <div><dt>ảnh đã chỉnh</dt><dd className="num">{byKind.edited.size.toLocaleString("vi-VN")}</dd></div>}
-            <div><dt>đã chọn</dt><dd className="num">{selectedCount}{album.max_selections ? <span className="g-of">/{album.max_selections}</span> : null}</dd></div>
+            <div><dt>đã chọn</dt><dd className="num">{selectedCount}{hasCats ? <span className="g-of">/{quotaTotal}</span> : album.max_selections ? <span className="g-of">/{album.max_selections}</span> : null}</dd></div>
           </dl>
           <div className="g-cta" style={{ ["--i" as string]: 4 }}>
             <button className="btn btn-primary btn-lg" onClick={toGrid}>{locked ? "Xem ảnh" : "Bắt đầu chọn ảnh"}</button>
@@ -230,7 +277,7 @@ export default function Gallery() {
         <div className="g-wrap g-bar-inner">
           <div className="seg" role="tablist">
             {views.map(([k, l, n]) => (
-              <button key={k} role="tab" aria-selected={current === k} className="seg-item" onClick={() => setView(k)}>{l} <span className="num">{n.toLocaleString("vi-VN")}</span></button>
+              <button key={k} role="tab" aria-selected={current === k} className="seg-item" onClick={() => { setView(k); if (k.startsWith("cat:")) setActiveCat(k.slice(4)); }}>{l} <span className="num">{n.toLocaleString("vi-VN")}{k.startsWith("cat:") ? `/${cats.find((c) => "cat:" + c.key === k)?.quota}` : ""}</span></button>
             ))}
           </div>
           <label className="search">
@@ -246,24 +293,27 @@ export default function Gallery() {
       <main className="g-wrap g-main">
         {visible.length === 0 ? (
           <div className="state">
-            <p>{needle ? `Không có ảnh nào có mã "${q.trim()}".` : current === "selected" ? "Bạn chưa chọn ảnh nào. Bấm Chọn trên ảnh bạn muốn lấy." : current === "liked" ? "Bạn chưa thích ảnh nào. Bấm tim để đánh dấu ảnh ưng ý." : "Chưa có ảnh ở đây."}</p>
+            <p>{needle ? `Không có ảnh nào có mã "${q.trim()}".` : current === "selected" || current.startsWith("cat:") ? "Bạn chưa chọn ảnh nào ở đây. Bấm Chọn trên ảnh bạn muốn lấy." : current === "liked" ? "Bạn chưa thích ảnh nào. Bấm tim để đánh dấu ảnh ưng ý." : "Chưa có ảnh ở đây."}</p>
           </div>
         ) : (
-          <ul className="grid">
+          <ul className={"grid" + (hasCats ? " has-cats" : "")}>
             {visible.slice(0, shown).map((p, i) => {
-              const m = marks[p.base] ?? [false, false];
+              const m: Mark = marks[p.base] ?? [false, false, null];
               const code = p.name.replace(/\.[^.]+$/, "");
+              const inCat = hasCats && m[2] ? cats.find((c) => c.key === m[2]) : undefined;
+              const pickLabel = hasCats ? (inCat ? shortName(inCat.name) : `Chọn ${shortName(active.name).toLowerCase()}`) : m[1] ? "Đã chọn" : "Chọn";
               return (
                 <li key={p.kind + p.id} className={"tile" + (m[1] ? " is-picked" : "")}>
                   <button className="tile-open" onClick={() => setOpen(list.indexOf(p))} aria-label={`Xem ảnh ${code}`}>
                     <img src={img(p.id, 600)} alt="" loading={i < 12 ? "eager" : "lazy"} decoding="async"
                       {...fadeIn} />
                   </button>
+                  {inCat && <span className="tile-cat">{shortName(inCat.name)}</span>}
                   <div className="tile-bar">
                     <span className="tile-name">{code}{commentBases.has(p.base) ? ", có ghi chú" : ""}</span>
                     <button className="tile-like" aria-pressed={m[0]} aria-label={m[0] ? "Bỏ thích" : "Thích"} onClick={() => setMark(p.base, 0)}><Heart on={m[0]} /></button>
-                    <button className="tile-pick" aria-pressed={m[1]} aria-label={m[1] ? "Bỏ chọn" : "Chọn"} disabled={locked && !m[1]} onClick={() => setMark(p.base, 1)}>
-                      <span className="tile-pick-dot" aria-hidden="true">{m[1] ? "✓" : ""}</span><span className="tile-pick-text">{m[1] ? "Đã chọn" : "Chọn"}</span>
+                    <button className="tile-pick" aria-pressed={m[1]} aria-label={hasCats ? (inCat ? `Đang ở ${inCat.name.toLowerCase()}, bấm để ${inCat.key === active.key ? "bỏ" : "chuyển sang " + active.name.toLowerCase()}` : `Chọn vào ${active.name.toLowerCase()}`) : m[1] ? "Bỏ chọn" : "Chọn"} disabled={locked && !m[1]} onClick={() => pickTile(p.base)}>
+                      <span className="tile-pick-dot" aria-hidden="true">{m[1] ? "✓" : ""}</span><span className="tile-pick-text">{pickLabel}</span>
                     </button>
                   </div>
                 </li>
@@ -277,17 +327,30 @@ export default function Gallery() {
 
       <div className="g-dock-wrap">
         <div className="g-dock" role="region" aria-label="Lựa chọn của bạn">
-          <div className="g-dock-count">
-            <p><b className="num">{selectedCount}</b>{album.max_selections ? ` / ${album.max_selections}` : ""} ảnh đã chọn</p>
-            {pct !== null && <div className="g-meter" aria-hidden="true"><span style={{ transform: `scaleX(${pct / 100})` }} /></div>}
-          </div>
-          {selectedCount > 0 && current !== "selected" && <button className="btn btn-sm on-dark hide-sm" onClick={() => setView("selected")}>Xem ảnh đã chọn</button>}
+          {hasCats ? (
+            <div className="g-cats" role="group" aria-label="Đang chọn cho mục">
+              {cats.map((c) => {
+                const n = catCount[c.key] ?? 0;
+                return (
+                  <button key={c.key} className="cat-chip" aria-pressed={c.key === active.key} onClick={() => setActiveCat(c.key)} disabled={locked}>
+                    {n >= c.quota && <span aria-hidden="true">✓ </span>}{shortName(c.name)} <span className="num">{n}/{c.quota}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="g-dock-count">
+              <p><b className="num">{selectedCount}</b>{album.max_selections ? ` / ${album.max_selections}` : ""} ảnh đã chọn</p>
+              {pct !== null && <div className="g-meter" aria-hidden="true"><span style={{ transform: `scaleX(${pct / 100})` }} /></div>}
+            </div>
+          )}
+          {!hasCats && selectedCount > 0 && current !== "selected" && <button className="btn btn-sm on-dark hide-sm" onClick={() => setView("selected")}>Xem ảnh đã chọn</button>}
           {album.allow_download && visible.length > 0 && (locked || selectedCount === 0) && (
             <button className="btn btn-sm on-dark" onClick={downloadAll} disabled={Boolean(zip)}>
               {zip ? `Đang tải ${zip.done}/${zip.total}` : `Tải ${visible.length.toLocaleString("vi-VN")} ảnh`}
             </button>
           )}
-          {!locked && selectedCount > 0 && <button className="btn btn-sm btn-light" onClick={submitPicks}>Gửi lựa chọn</button>}
+          {!locked && selectedCount > 0 && <button className="btn btn-sm btn-light" onClick={submitPicks} aria-disabled={hasCats && Boolean(missingText)}>Gửi lựa chọn</button>}
         </div>
       </div>
 
@@ -307,7 +370,7 @@ export default function Gallery() {
       {open !== null && open >= 0 && list[open] && (
         <Lightbox
           list={list} index={open} setIndex={setOpen} slug={slug} pw={pw} album={album}
-          marks={marks} setMark={setMark} comments={comments} addComment={(c) => setComments((cs) => [...cs, c])}
+          marks={marks} setMark={setMark} cats={cats} setCategory={(b, k) => void setCategory(b, k)} comments={comments} addComment={(c) => setComments((cs) => [...cs, c])}
           other={(p) => (p.kind === "edited" ? byKind.original.get(p.base) : byKind.edited.get(p.base))}
           toast={toast.show}
         />
@@ -336,13 +399,13 @@ function Heart({ on }: { on: boolean }) {
   );
 }
 
-function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, comments, addComment, other, toast }: {
+function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, cats, setCategory, comments, addComment, other, toast }: {
   list: P[]; index: number; setIndex: (i: number | null) => void; slug: string; pw: string; album: AlbumInfo;
-  marks: Record<string, [boolean, boolean]>; setMark: (b: string, f: 0 | 1) => void; comments: C[]; addComment: (c: C) => void;
+  marks: Record<string, Mark>; setMark: (b: string, f: 0 | 1) => void; cats: Cat[]; setCategory: (b: string, k: string | null) => void; comments: C[]; addComment: (c: C) => void;
   other: (p: P) => P | undefined; toast: (t: string) => void;
 }) {
   const p = list[index];
-  const m = marks[p.base] ?? [false, false];
+  const m: Mark = marks[p.base] ?? [false, false, null];
   const pair = other(p);
   const [compare, setCompare] = useState(false);
   const [split, setSplit] = useState(50);
@@ -434,7 +497,13 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, comm
 
         <div className="lb-bar">
           <button className="lb-act" aria-pressed={m[0]} onClick={() => setMark(p.base, 0)}><Heart on={m[0]} /> {m[0] ? "Đã thích" : "Thích"}</button>
-          <button className="lb-act lb-pick" aria-pressed={m[1]} onClick={() => setMark(p.base, 1)}>{m[1] ? "✓ Đã chọn ảnh này" : "Chọn ảnh này"}</button>
+          {cats.length > 0
+            ? cats.map((c) => (
+                <button key={c.key} className="lb-act lb-pick" aria-pressed={m[2] === c.key} onClick={() => setCategory(p.base, m[2] === c.key ? null : c.key)}>
+                  {m[2] === c.key ? "✓ " : ""}{shortName(c.name)}
+                </button>
+              ))
+            : <button className="lb-act lb-pick" aria-pressed={m[1]} onClick={() => setMark(p.base, 1)}>{m[1] ? "✓ Đã chọn ảnh này" : "Chọn ảnh này"}</button>}
           {original && edited && <button className="lb-act" aria-pressed={compare} onClick={() => setCompare(!compare)}>So sánh trước / sau</button>}
           <button className="lb-act" aria-expanded={panel} onClick={() => setPanel(!panel)}>Ghi chú{thread.length ? ` (${thread.length})` : ""}</button>
           {album.allow_download && (canSaveToPhotos
@@ -505,6 +574,12 @@ function SaveSheet({ items, quality, onZip, onClose }: { items: P[]; quality: "f
     } catch { setFailed(true); }
   };
   const size = Math.min(per, items.length - batch * per);
+  // the dimmed backdrop closes on tap; Escape and the Đóng button do the same for keyboards and screen readers
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   return (
     <div className="sheet-scrim" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>

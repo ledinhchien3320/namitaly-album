@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { driveSync, supabase, type Album } from "../lib/supabase";
+import { driveSync, supabase, type Album, type Package, type StudioCategory } from "../lib/supabase";
 import { folderIdFrom } from "../lib/match";
 import { driveFolderUrl } from "../lib/drive";
 
@@ -66,8 +66,25 @@ export default function AlbumEdit() {
   const [notes, setNotes] = useState("");
   const [expires, setExpires] = useState("");
   const [nas, setNas] = useState("");
+  const [studioCats, setStudioCats] = useState<StudioCategory[]>([]);
+  const [packages, setPackages] = useState<Package[]>([]);
+  const [useCats, setUseCats] = useState(true);
+  const [pkgName, setPkgName] = useState("");
+  const [quotas, setQuotas] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<"" | "saving" | "syncing">("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    supabase.from("studio_settings").select("categories").eq("id", 1).single().then(({ data }) => setStudioCats((data?.categories as StudioCategory[]) ?? []));
+    supabase.from("packages").select("*").order("sort").order("name").then(({ data }) => setPackages((data as Package[]) ?? []));
+  }, []);
+  // a new album starts from the first package, so the common case is one less step
+  useEffect(() => {
+    if (editing || pkgName || !packages.length || Object.keys(quotas).length) return;
+    const g = packages[0];
+    setPkgName(g.name);
+    setQuotas(Object.fromEntries(Object.entries(g.quotas).map(([k, v]) => [k, v ? String(v) : ""])));
+  }, [packages]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!id) return;
@@ -79,6 +96,9 @@ export default function AlbumEdit() {
       setAllowDownload(a.allow_download); setQuality(a.download_quality); setNotes(a.notes ?? "");
       setExpires(a.expires_at ? a.expires_at.slice(0, 10) : "");
       setNas(a.nas_folder ?? "");
+      setUseCats(Boolean(a.categories?.length));
+      setPkgName(a.package_name ?? "");
+      setQuotas(Object.fromEntries((a.categories ?? []).map((c) => [c.key, String(c.quota)])));
       setLoaded(true);
     });
   }, [id]);
@@ -92,9 +112,17 @@ export default function AlbumEdit() {
     const bad = [...orig, ...edited].find((r) => r.link.trim() && !folderIdFrom(r.link));
     if (bad) return setError("Có link Drive không đọc được. Kiểm tra lại các ô link.");
     if (o.length + ed.length === 0) return setError("Cần ít nhất một link thư mục Drive.");
+    // the album keeps its own copy of names and numbers, so renaming a category later never rewrites an old album
+    const known = new Map(studioCats.map((c) => [c.key, c.name]));
+    const cats = useCats
+      ? Object.entries(quotas).map(([key, q]) => ({ key, name: known.get(key) ?? key, quota: Number(q) || 0 })).filter((c) => c.quota > 0 && known.has(c.key))
+          .sort((a, b) => studioCats.findIndex((c) => c.key === a.key) - studioCats.findIndex((c) => c.key === b.key))
+      : null;
+    if (useCats && cats!.length === 0) return setError("Nhập số ảnh cho ít nhất một mục, hoặc chọn Không chia mục.");
     const row = {
       title: title.trim(), original_folder_ids: o, edited_folder_ids: ed,
-      password: password.trim() || null, max_selections: maxSel ? Number(maxSel) : null,
+      password: password.trim() || null, max_selections: useCats ? null : maxSel ? Number(maxSel) : null,
+      categories: cats, package_name: useCats ? pkgName || null : null,
       allow_download: allowDownload, download_quality: quality, notes: notes.trim() || null,
       expires_at: expires ? new Date(expires + "T23:59:59+07:00").toISOString() : null,
       nas_folder: nas.trim().replace(/^"|"$/g, "") || null,
@@ -141,14 +169,49 @@ export default function AlbumEdit() {
         </fieldset>
 
         <fieldset className="fieldset">
+          <legend>Số ảnh khách được chọn</legend>
+          <label className="field">
+            <span>Gói chụp</span>
+            <select value={useCats ? (packages.some((g) => g.name === pkgName) ? pkgName : "__custom") : "__none"} onChange={(e) => {
+              const v = e.target.value;
+              if (v === "__none") { setUseCats(false); return; }
+              setUseCats(true);
+              if (v === "__custom") { setPkgName(""); return; }
+              const g = packages.find((x) => x.name === v)!;
+              setPkgName(g.name);
+              setQuotas(Object.fromEntries(studioCats.map((c) => [c.key, g.quotas[c.key] ? String(g.quotas[c.key]) : ""])));
+            }}>
+              {packages.map((g) => <option key={g.id} value={g.name}>{g.name}</option>)}
+              <option value="__custom">Tự nhập số lượng</option>
+              <option value="__none">Không chia mục, khách chọn một danh sách chung</option>
+            </select>
+          </label>
+          {useCats ? (
+            <>
+              <div className="quota-grid">
+                {studioCats.map((c) => (
+                  <label key={c.key} className="field">
+                    <span>{c.name}</span>
+                    <input type="number" min={0} inputMode="numeric" value={quotas[c.key] ?? ""} placeholder="0"
+                      onChange={(e) => setQuotas((q) => ({ ...q, [c.key]: e.target.value }))} />
+                  </label>
+                ))}
+              </div>
+              <p className="muted small">Khách phải chọn đúng số này cho từng mục mới gửi được. Mỗi ảnh chỉ nằm ở một mục. Khách muốn thêm ảnh thì liên hệ studio, bạn tăng số ở đây rồi bấm Cho khách chọn tiếp. {packages.length === 0 && "Tạo sẵn các gói ở mục Cài đặt để lần sau chỉ cần chọn."}</p>
+            </>
+          ) : (
+            <label className="field">
+              <span>Số ảnh tối đa được chọn</span>
+              <input type="number" min={1} inputMode="numeric" value={maxSel} onChange={(e) => setMaxSel(e.target.value)} placeholder="Không giới hạn" />
+            </label>
+          )}
+        </fieldset>
+
+        <fieldset className="fieldset">
           <legend>Quyền của khách</legend>
           <label className="field">
             <span>Mật khẩu xem album</span>
             <input value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Để trống nếu không cần" autoComplete="off" />
-          </label>
-          <label className="field">
-            <span>Số ảnh tối đa được chọn</span>
-            <input type="number" min={1} inputMode="numeric" value={maxSel} onChange={(e) => setMaxSel(e.target.value)} placeholder="Không giới hạn" />
           </label>
           <label className="check">
             <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />

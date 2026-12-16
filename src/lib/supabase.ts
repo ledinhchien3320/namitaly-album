@@ -4,6 +4,11 @@ export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.m
   auth: { persistSession: true, autoRefreshToken: true },
 });
 
+/** One selection category of an album, with how many photos the package includes. */
+export type AlbumCategory = { key: string; name: string; quota: number };
+export type StudioCategory = { key: string; name: string };
+export type Package = { id: string; name: string; quotas: Record<string, number>; sort: number };
+
 export type Album = {
   id: string; slug: string; title: string;
   original_folder_ids: string[]; edited_folder_ids: string[];
@@ -11,6 +16,7 @@ export type Album = {
   download_quality: "full" | "2048" | "1000"; notes: string | null; cover_photo_id: string | null;
   expires_at: string | null; submitted_at: string | null; last_synced_at: string | null; sync_error: string | null;
   nas_folder: string | null; raw_copied_at: string | null; raw_copy_note: string | null;
+  categories: AlbumCategory[] | null; package_name: string | null;
   created_at: string; updated_at: string;
 };
 export type AlbumOverview = Album & {
@@ -40,4 +46,14 @@ export async function fetchAll<T>(build: (from: number, to: number) => PromiseLi
     out.push(...(data ?? []));
     if (!data || data.length < 1000) return out;
   }
+}
+
+export async function notifyCall<T>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke("notify", { body });
+  if (error) {
+    let msg = error.message;
+    try { const j = await (error as { context?: Response }).context?.json(); if (j?.error) msg = j.error; } catch { /* keep msg */ }
+    throw new Error(msg);
+  }
+  return data as T;
 }

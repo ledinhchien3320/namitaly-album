@@ -3,6 +3,7 @@
 #  Doc so sao Bridge ghi trong JPEG o "Thu muc Anh chon",
 #  tim RAW cung ten trong "Thu muc anh goc" va copy RAW vao
 #  chung thu muc voi JPEG. Chi copy, khong xoa / di chuyen file goc.
+#  Ban 1.2: anh khach chon theo muc (album, phong, ban, file) chep vao thu muc con
 #  Ban 1.1: tab "Khach chon" tu chep RAW cac anh khach da chon tren
 #  web album Namitaly sang Thu muc hau ky.
 # ==============================================================
@@ -325,13 +326,23 @@ try {
                 }
             }
 
-            $codes = @($a.codes | ForEach-Object { [string]$_ } | Where-Object { $_ })
+            # Album chia muc (anh album, phong, ban, file): moi ma kem ten thu muc con; album thuong: chep thang vao $dest
+            $items = @()
+            if ($a.items) { $items = @($a.items | Where-Object { $_ -and $_.code } | ForEach-Object { @{ Code = [string]$_.code; Folder = [string]$_.folder } }) }
+            if ($items.Count -eq 0) { $items = @($a.codes | ForEach-Object { [string]$_ } | Where-Object { $_ } | ForEach-Object { @{ Code = $_; Folder = '' } }) }
+            $codes = @($items | ForEach-Object { $_.Code })
             $missing = New-Object System.Collections.ArrayList
             $failed  = New-Object System.Collections.ArrayList
             $ok = 0; $i = 0
-            foreach ($code in $codes) {
+            foreach ($item in $items) {
+                $code = $item.Code
                 $i++
                 $row.Text = "Đang chép $i / $($codes.Count)…"
+                $into = $dest
+                if ($item.Folder) {
+                    $into = Join-Path $dest (Safe-Name $item.Folder)
+                    if (-not (Test-Path -LiteralPath $into)) { New-Item -ItemType Directory -Path $into -Force | Out-Null }
+                }
                 $all = @(); if ($idx.ContainsKey($code.ToLower())) { $all = @($idx[$code.ToLower()]) }
                 $raws = @($all | Where-Object { $RawExt -contains $_.Extension.ToLower() })
                 if ($raws.Count -eq 0) { [void]$missing.Add($code); continue }
@@ -340,7 +351,7 @@ try {
                     # Hai may anh trung so file: giu ca hai, ghi them ten thu muc the
                     $name = $f.Name
                     if ($raws.Count -gt 1) { $name = $f.Directory.Name + '_' + $f.Name }
-                    $to = Join-Path $dest $name
+                    $to = Join-Path $into $name
                     try {
                         if (-not ((Test-Path -LiteralPath $to) -and ((Get-Item -LiteralPath $to).Length -eq $f.Length))) {
                             [System.IO.File]::Copy($f.FullName, $to, $true)
@@ -407,7 +418,7 @@ try {
 [xml]$Xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Namitaly · Copy RAW 1.1" Width="820" Height="720" MinWidth="620" MinHeight="560"
+        Title="Namitaly · Copy RAW 1.2" Width="820" Height="720" MinWidth="620" MinHeight="560"
         Background="#141518" Foreground="#E8E9EC" FontFamily="Segoe UI" FontSize="15"
         WindowStartupLocation="CenterScreen" AllowDrop="True">
   <Window.Resources>

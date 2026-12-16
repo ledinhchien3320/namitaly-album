@@ -5,7 +5,7 @@ import { driveFolderUrl, fadeIn, img } from "../lib/drive";
 import { copyText, customerLink, dateVN, nf, rawStatus } from "../lib/format";
 import { useToast } from "../components/Toast";
 
-type Mark = { base_name: string; liked: boolean; selected: boolean };
+type Mark = { base_name: string; liked: boolean; selected: boolean; category: string | null };
 type Tab = "chon" | "thich" | "binh-luan" | "anh";
 
 export default function AlbumManage() {
@@ -28,7 +28,7 @@ export default function AlbumManage() {
       setAlbum(data as Album);
       const [p, m, c] = await Promise.all([
         fetchAll<Photo>((f, t) => supabase.from("photos").select("*").eq("album_id", id!).order("kind").order("name").range(f, t)),
-        fetchAll<Mark>((f, t) => supabase.from("marks").select("base_name,liked,selected").eq("album_id", id!).range(f, t)),
+        fetchAll<Mark>((f, t) => supabase.from("marks").select("base_name,liked,selected,category").eq("album_id", id!).range(f, t)),
         fetchAll<Comment>((f, t) => supabase.from("comments").select("*").eq("album_id", id!).order("created_at").range(f, t)),
       ]);
       setPhotos(p); setMarks(m); setComments(c);
@@ -146,6 +146,9 @@ export default function AlbumManage() {
               onReset={resetMarks}
               onReopen={album.submitted_at && tab === "chon" ? reopen : undefined}
               missing={tab === "chon" ? missing : new Set()}
+              groups={tab === "chon" && album.categories?.length
+                ? album.categories.map((c) => ({ name: c.name, quota: c.quota, bases: marks.filter((m) => m.selected && m.category === c.key).map((m) => m.base_name).sort() }))
+                : undefined}
             />
           )}
 
@@ -192,7 +195,12 @@ export default function AlbumManage() {
             <div className="linkbox"><span>{link.replace(/^https?:\/\//, "")}</span><button className="btn btn-sm btn-primary" onClick={async () => { await copyText(album.password ? `${link}\nMật khẩu: ${album.password}` : link); toast.show("Đã copy link gửi khách"); }}>Copy</button></div>
             <dl className="facts">
               <dt>Mật khẩu</dt><dd>{album.password || "Không"}</dd>
-              <dt>Giới hạn chọn</dt><dd>{album.max_selections ? `${album.max_selections} ảnh` : "Không giới hạn"}</dd>
+              {album.categories?.length ? (
+                <>
+                  <dt>Gói</dt><dd>{album.package_name || "Tự nhập"}</dd>
+                  {album.categories.map((c) => <span key={c.key} style={{ display: "contents" }}><dt>{c.name}</dt><dd>{c.quota} ảnh</dd></span>)}
+                </>
+              ) : <><dt>Giới hạn chọn</dt><dd>{album.max_selections ? `${album.max_selections} ảnh` : "Không giới hạn"}</dd></>}
               <dt>Tải về</dt><dd>{album.allow_download ? (album.download_quality === "full" ? "Cho phép, bản gốc" : `Cho phép, ${album.download_quality}px`) : "Không cho tải"}</dd>
               {album.expires_at && <><dt>Tự ẩn</dt><dd>{dateVN(album.expires_at)}</dd></>}
             </dl>
@@ -215,41 +223,58 @@ export default function AlbumManage() {
   );
 }
 
-function PickList({ bases, kind, max, photoFor, codes, onCopy, filterHref, commentCount, onReset, onReopen, missing }: {
+function PickList({ bases, kind, max, photoFor, codes, onCopy, filterHref, commentCount, onReset, onReopen, missing, groups }: {
   bases: string[]; kind: string; max: number | null; photoFor: (b: string) => Photo | undefined; codes: (b: string[]) => string[];
   onCopy: (t: string) => void; filterHref: string; commentCount: (b: string) => number; onReset: () => void;
   onReopen?: () => void; missing: Set<string>;
+  groups?: { name: string; quota: number; bases: string[] }[];
 }) {
   if (bases.length === 0) {
     return <div className="state"><p>Khách chưa {kind} ảnh nào. Gửi link album cho khách, ảnh khách {kind} sẽ hiện ở đây.</p></div>;
   }
   const list = codes(bases);
-  return (
-    <section>
-      <div className="toolbar">
-        <p className="small"><span className="num">{nf(bases.length)}</span>{max ? `/${max}` : ""} ảnh khách đã {kind}</p>
-        <div className="head-actions">
-          <button className="btn btn-sm" onClick={() => onCopy(list.join("\n"))}>Copy mã ảnh</button>
-          {onReopen && <button className="btn btn-sm" onClick={onReopen}>Cho khách chọn tiếp</button>}
-          <Link className="btn btn-sm" to={filterHref}>Lọc file RAW trên máy</Link>
-          <button className="btn btn-sm btn-quiet" onClick={onReset}>Xoá lựa chọn của khách</button>
-        </div>
-      </div>
+  const total = groups ? groups.reduce((n, g) => n + g.quota, 0) : max;
+  const allText = groups ? groups.map((g) => `${g.name} (${g.bases.length}):\n${codes(g.bases).join("\n")}`).join("\n\n") : list.join("\n");
+  const grid = (bs: string[]) => {
+    const cs = codes(bs);
+    return (
       <ul className="pick-grid">
-        {bases.map((b, i) => {
+        {bs.map((b, i) => {
           const p = photoFor(b);
           const n = commentCount(b);
           return (
             <li key={b}>
               <div className="pick-frame">
                 {p ? <img src={img(p.drive_id, 300)} alt="" loading="lazy" {...fadeIn} /> : <span className="missing">Ảnh đã bị xoá khỏi Drive</span>}
-                {missing.has(list[i].toLowerCase()) && <span className="badge-warn">Thiếu RAW</span>}
+                {missing.has(cs[i].toLowerCase()) && <span className="badge-warn">Thiếu RAW</span>}
               </div>
-              <span className="small">{list[i]}{n ? `, ${n} bình luận` : ""}</span>
+              <span className="small">{cs[i]}{n ? `, ${n} bình luận` : ""}</span>
             </li>
           );
         })}
       </ul>
+    );
+  };
+  return (
+    <section>
+      <div className="toolbar">
+        <p className="small"><span className="num">{nf(bases.length)}</span>{total ? `/${total}` : ""} ảnh khách đã {kind}</p>
+        <div className="head-actions">
+          <button className="btn btn-sm" onClick={() => onCopy(allText)}>{groups ? "Copy tất cả mã ảnh" : "Copy mã ảnh"}</button>
+          {onReopen && <button className="btn btn-sm" onClick={onReopen}>Cho khách chọn tiếp</button>}
+          <Link className="btn btn-sm" to={filterHref}>Lọc file RAW trên máy</Link>
+          <button className="btn btn-sm btn-quiet" onClick={onReset}>Xoá lựa chọn của khách</button>
+        </div>
+      </div>
+      {groups ? groups.map((g) => (
+        <div key={g.name} className="pick-group">
+          <div className="pick-group-head">
+            <h3>{g.name} <span className={"num" + (g.bases.length < g.quota ? " raw-warn" : " muted")}>{g.bases.length}/{g.quota}</span></h3>
+            {g.bases.length > 0 && <button className="btn btn-sm btn-quiet" onClick={() => onCopy(codes(g.bases).join("\n"))}>Copy mã {g.name.toLowerCase()}</button>}
+          </div>
+          {g.bases.length ? grid(g.bases) : <p className="muted small">Khách chưa chọn ảnh nào cho mục này.</p>}
+        </div>
+      )) : grid(bases)}
     </section>
   );
 }

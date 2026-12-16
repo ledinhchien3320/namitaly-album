@@ -1,4 +1,4 @@
-// Namitaly Copy RAW 1.1 — one file that is both the installer and the app launcher.
+// Namitaly Copy RAW 1.2 — one file that is both the installer and the app launcher.
 //
 // Run from anywhere (e.g. Downloads): installs into %LOCALAPPDATA%\Namitaly\CopyRAW,
 //   writes CopyRAW.ps1, makes Desktop + Start menu shortcuts, then opens the app.
@@ -14,7 +14,7 @@
 #include <wchar.h>
 #include "script.h" /* unsigned char SCRIPT[]; unsigned int SCRIPT_LEN; */
 
-#define APP_TITLE L"Namitaly Copy RAW 1.1"
+#define APP_TITLE L"Namitaly Copy RAW 1.2"
 
 static void join(wchar_t *out, const wchar_t *a, const wchar_t *b) {
     lstrcpyW(out, a);
@@ -159,7 +159,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR cmdLine, int show) {
     make_shortcut(start, exe, NULL, dir, L"Namitaly Copy RAW");
     make_shortcut(unst, exe, L"/uninstall", dir, L"Gỡ cài đặt Copy RAW");
     CoUninitialize();
-    MessageBoxW(NULL, L"Đã cài xong Copy RAW 1.1!\n\nMở app từ biểu tượng Copy RAW trên Desktop hoặc trong menu Start.\nTab mới \"Khách chọn\" tự chép RAW ảnh khách chọn trên web album.", APP_TITLE, MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(NULL, L"Đã cài xong Copy RAW 1.2!\n\nMở app từ biểu tượng Copy RAW trên Desktop hoặc trong menu Start.\nẢnh khách chọn theo mục (album, phóng, bàn, file) giờ được chép vào thư mục con riêng.", APP_TITLE, MB_OK | MB_ICONINFORMATION);
     launch_app(dir);
     return 0;
 }

@@ -32,6 +32,7 @@ export default function PhotoFilter() {
   const [writeNotes, setWriteNotes] = useState(true);
   const [srcDir, setSrcDir] = useState<DirHandle | null>(null);
   const [destDir, setDestDir] = useState<DirHandle | null>(null);
+  const [folderOf, setFolderOf] = useState<Map<string, string>>(new Map());
   const [files, setFiles] = useState<{ name: string; handle: FileSystemFileHandle; dir: DirHandle }[] | null>(null);
   const [scanning, setScanning] = useState(false);
   const [run, setRun] = useState<{ done: number; total: number; skipped: number; failed: string[]; finished: boolean } | null>(null);
@@ -46,15 +47,26 @@ export default function PhotoFilter() {
   useEffect(() => {
     if (!albumId) return;
     (async () => {
-      const [marks, photos, comments] = await Promise.all([
-        fetchAll<{ base_name: string; liked: boolean; selected: boolean }>((f, t) => supabase.from("marks").select("base_name,liked,selected").eq("album_id", albumId).range(f, t)),
+      const [marks, photos, comments, alb] = await Promise.all([
+        fetchAll<{ base_name: string; liked: boolean; selected: boolean; category: string | null }>((f, t) => supabase.from("marks").select("base_name,liked,selected,category").eq("album_id", albumId).range(f, t)),
         fetchAll<{ base_name: string; name: string; kind: string }>((f, t) => supabase.from("photos").select("base_name,name,kind").eq("album_id", albumId).range(f, t)),
         fetchAll<{ base_name: string; body: string; author: string }>((f, t) => supabase.from("comments").select("base_name,body,author").eq("album_id", albumId).eq("author", "customer").order("created_at").range(f, t)),
+        supabase.from("albums").select("categories").eq("id", albumId).single(),
       ]);
       const nameOf = new Map<string, string>();
       for (const p of photos) if (p.kind === "original" || !nameOf.has(p.base_name)) nameOf.set(p.base_name, p.name.replace(/\.[^.]+$/, ""));
       const bases = marks.filter((m) => (source === "chon" ? m.selected : m.liked)).map((m) => m.base_name).sort();
       setText(bases.map((b) => nameOf.get(b) ?? b).join("\n"));
+      // picks in a category album go into one sub-folder per category (Ảnh album, Ảnh phóng, …)
+      const cats = (alb.data?.categories as { key: string; name: string }[] | null) ?? [];
+      const fo = new Map<string, string>();
+      if (source === "chon" && cats.length) {
+        for (const m of marks) {
+          const c = cats.find((x) => x.key === m.category);
+          if (m.selected && c) fo.set((nameOf.get(m.base_name) ?? m.base_name).toLowerCase(), c.name.replace(/[\\/:*?"<>|]/g, " ").trim());
+        }
+      }
+      setFolderOf(fo);
       const n = new Map<string, string[]>();
       for (const c of comments) n.set(c.base_name, [...(n.get(c.base_name) ?? []), c.body]);
       setNotes(n);
@@ -84,18 +96,30 @@ export default function PhotoFilter() {
       const dest = destDir ?? (await srcDir.getDirectoryHandle(DEST_DEFAULT, { create: true }) as DirHandle);
       const existing = new Set<string>();
       for await (const h of dest.values()) existing.add(h.name);
+      const subdirs = new Map<string, DirHandle>();
+      const dirFor = async (name: string): Promise<[DirHandle, string]> => {
+        const folder = folderOf.get(name.replace(/\.[^.]+$/, "").toLowerCase());
+        if (!folder) return [dest, ""];
+        if (!subdirs.has(folder)) {
+          const d = await dest.getDirectoryHandle(folder, { create: true }) as DirHandle;
+          for await (const h of d.values()) existing.add(folder + "/" + h.name);
+          subdirs.set(folder, d);
+        }
+        return [subdirs.get(folder)!, folder + "/"];
+      };
       const todo = files.filter((f) => result.matched.includes(f.name));
       const state = { done: 0, total: todo.length, skipped: 0, failed: [] as string[], finished: false };
       setRun({ ...state });
       for (const f of todo) {
-        if (existing.has(f.name)) state.skipped++;
+        const [dir, prefix] = await dirFor(f.name);
+        if (existing.has(prefix + f.name)) state.skipped++;
         else {
           try {
             const file = await f.handle.getFile();
-            const out = await dest.getFileHandle(f.name, { create: true });
+            const out = await dir.getFileHandle(f.name, { create: true });
             const w = await (out as FileSystemFileHandle & { createWritable(): Promise<WritableStream> }).createWritable();
             await file.stream().pipeTo(w);
-            existing.add(f.name);
+            existing.add(prefix + f.name);
           } catch { state.failed.push(f.name); }
         }
         state.done++;
@@ -105,7 +129,8 @@ export default function PhotoFilter() {
         for (const [base, bodies] of notes) {
           const hit = todo.find((f) => f.name.replace(/\.[^.]+$/, "").toLowerCase() === base);
           if (!hit) continue;
-          const out = await dest.getFileHandle(hit.name.replace(/\.[^.]+$/, "") + "_ghichu.txt", { create: true });
+          const [dir] = await dirFor(hit.name);
+          const out = await dir.getFileHandle(hit.name.replace(/\.[^.]+$/, "") + "_ghichu.txt", { create: true });
           const w = await (out as FileSystemFileHandle & { createWritable(): Promise<FileSystemWritableFileStream> }).createWritable();
           await w.write(bodies.join("\n---\n")); await w.close();
         }
