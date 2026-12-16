@@ -1,0 +1,1 @@
+import{r as o,j as a}from"./index-BFg0efPl.js";function u(){const[t,e]=o.useState("");return o.useEffect(()=>{if(!t)return;const s=setTimeout(()=>e(""),2600);return()=>clearTimeout(s)},[t]),{show:o.useCallback(s=>{e(""),requestAnimationFrame(()=>e(s))},[]),node:a.jsx("div",{className:"toast",role:"status","aria-live":"polite","data-open":t?"":void 0,children:t})}}export{u};
