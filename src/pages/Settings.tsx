@@ -12,8 +12,15 @@ export default function Settings() {
   const [s, setS] = useState<S | null>(null);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [msg, setMsg] = useState("");
+  const [invites, setInvites] = useState<{ email: string; invited_at: string }[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteMsg, setInviteMsg] = useState("");
+  const [exporting, setExporting] = useState(false);
 
-  const loadStaff = () => supabase.from("staff").select("*").order("created_at").then(({ data }) => setStaff((data as Staff[]) ?? []));
+  const loadStaff = () => {
+    void supabase.from("staff_invites").select("email, invited_at").order("invited_at").then(({ data }) => setInvites(data ?? []));
+    return supabase.from("staff").select("*").order("created_at").then(({ data }) => setStaff((data as Staff[]) ?? []));
+  };
   useEffect(() => {
     supabase.from("studio_settings").select("*").eq("id", 1).single().then(({ data }) => setS(data as S));
     if (isAdmin) void loadStaff();
@@ -33,6 +40,33 @@ export default function Settings() {
     if (!confirm(`Gỡ quyền của ${u.email}? Họ sẽ không vào được trang quản lý.`)) return;
     await supabase.from("staff").delete().eq("user_id", u.user_id);
     void loadStaff();
+  };
+
+    const invite = async (e: FormEvent) => {
+    e.preventDefault();
+    const email = inviteEmail.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { setInviteMsg("Email chưa đúng dạng."); return; }
+    if (staff.some((u) => u.email.toLowerCase() === email)) { setInviteMsg("Email này đã có tài khoản."); return; }
+    const { error } = await supabase.from("staff_invites").upsert({ email, invited_by: session?.user.id });
+    if (error) { setInviteMsg("Chưa thêm được: " + error.message); return; }
+    setInviteEmail(""); setInviteMsg(`Đã mời ${email}. Nhắn họ vào trang đăng nhập, bấm Tạo tài khoản bằng đúng email này.`);
+    void loadStaff();
+  };
+  const uninvite = async (email: string) => {
+    await supabase.from("staff_invites").delete().eq("email", email);
+    void loadStaff();
+  };
+  const exportAll = async () => {
+    setExporting(true);
+    const { data, error } = await supabase.rpc("admin_export");
+    setExporting(false);
+    if (error) { setMsg("Chưa tải được bản sao lưu: " + error.message); return; }
+    const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `namitaly-album-sao-luu-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
   };
 
   if (!s) return <div className="page-loading" role="status" aria-label="Đang tải" />;
@@ -63,7 +97,15 @@ export default function Settings() {
       {isAdmin && (
         <section className="step">
           <h2>Tài khoản</h2>
-          <p className="muted small">Nhân viên tự tạo tài khoản ở trang đăng nhập, rồi bạn duyệt ở đây.</p>
+          <p className="muted small">Chỉ email được mời mới tạo được tài khoản. Thêm email nhân viên ở đây, rồi nhắn họ vào trang đăng nhập bấm Tạo tài khoản.</p>
+          <form className="row" onSubmit={invite}>
+            <label className="field grow">
+              <span>Mời nhân viên bằng email</span>
+              <input type="email" value={inviteEmail} onChange={(e) => { setInviteEmail(e.target.value); setInviteMsg(""); }} placeholder="tenban@gmail.com" autoComplete="off" />
+            </label>
+            <button className="btn btn-primary">Mời</button>
+          </form>
+          {inviteMsg && <p className="small" role="status">{inviteMsg}</p>}
           <table className="table">
             <thead><tr><th>Email</th><th>Quyền</th><th><span className="visually-hidden">Thao tác</span></th></tr></thead>
             <tbody>
@@ -83,8 +125,23 @@ export default function Settings() {
                   </td>
                 </tr>
               ))}
+              {invites.map((v) => (
+                <tr key={v.email}>
+                  <td>{v.email}</td>
+                  <td className="muted">Đã mời, chưa tạo tài khoản</td>
+                  <td className="row-actions"><button className="btn btn-sm btn-quiet" onClick={() => uninvite(v.email)}>Huỷ mời</button></td>
+                </tr>
+              ))}
             </tbody>
           </table>
+        </section>
+      )}
+
+      {isAdmin && (
+        <section className="step">
+          <h2>Sao lưu</h2>
+          <p className="muted small">Hệ thống tự lưu một bản mỗi sáng Chủ nhật và giữ 8 tuần gần nhất. Bản đó nằm cùng chỗ với dữ liệu, nên mỗi tháng bạn nên tải thêm một bản về máy hoặc ổ NAS cho chắc.</p>
+          <div><button className="btn" onClick={exportAll} disabled={exporting}>{exporting ? "Đang chuẩn bị…" : "Tải bản sao lưu về máy"}</button></div>
         </section>
       )}
     </main>

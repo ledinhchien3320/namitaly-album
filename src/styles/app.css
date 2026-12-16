@@ -401,6 +401,16 @@ details summary:focus-visible { outline: 2px solid var(--color-focus); outline-o
 .gate-card { position: relative; width: min(400px, 100%); display: grid; gap: var(--space-md); padding: 32px; border-radius: var(--radius-xl); background: var(--color-paper); box-shadow: var(--shadow-float); }
 .gate-card h1 { font-size: var(--text-2xl); }
 
+/* save-to-phone sheet */
+.sheet-scrim { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; align-items: flex-end; justify-content: center; background: var(--color-shade); }
+.sheet { width: min(480px, 100%); display: grid; gap: var(--space-sm); padding: var(--space-lg) var(--space-lg) calc(var(--space-lg) + env(safe-area-inset-bottom)); border-radius: var(--radius-xl) var(--radius-xl) 0 0; background: var(--color-paper); box-shadow: var(--shadow-float); }
+.sheet h2 { font-size: var(--text-xl); }
+.sheet-meter { width: 100%; background: var(--color-paper-2); }
+.sheet-meter span { background: var(--color-ink); }
+.sheet-actions { display: grid; gap: var(--space-xs); margin-top: var(--space-xs); }
+.sheet-actions .link-btn { justify-self: center; padding: var(--space-xs); }
+@media (min-width: 40rem) { .sheet-scrim { align-items: center; } .sheet { border-radius: var(--radius-xl); } }
+
 /* ---------- full view ---------- */
 .lb { position: fixed; inset: 0; z-index: var(--z-modal); display: grid; grid-template-columns: minmax(0, 1fr); background: var(--color-scrim); color: var(--color-on-scrim); outline: none; }
 .lb.has-panel { grid-template-columns: minmax(0, 1fr) 360px; }
@@ -482,6 +492,7 @@ details summary:focus-visible { outline: 2px solid var(--color-focus); outline-o
   .lb { animation: fade-in var(--dur-short) var(--ease-out) both; }
   .lb-photo { animation: photo-in 420ms var(--ease-out) both; }
   .lb-panel { animation: panel-in 320ms var(--ease-out) both; }
+  .sheet { animation: dock-in 360ms var(--ease-out) both; }
 
   .rise { animation: rise-in 520ms var(--ease-out) both; }
   .page > .rise:nth-child(2) { animation-delay: 60ms; }

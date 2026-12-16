@@ -25,7 +25,7 @@ export default function Login() {
         email, password,
         options: { emailRedirectTo: location.origin + location.pathname },
       });
-      if (error) setMsg({ kind: "error", text: error.message });
+      if (error) setMsg({ kind: "error", text: /database error|not_invited/i.test(error.message) ? "Email này chưa được studio mời. Nhờ quản lý thêm email của bạn ở mục Cài đặt, rồi tạo tài khoản lại." : error.message });
       else if (!data.session) {
         // the database confirms staff emails itself; sign straight in
         const { error: e2 } = await supabase.auth.signInWithPassword({ email, password });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { useParams, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { downloadOne, downloadZip, fadeIn, img } from "../lib/drive";
+import { batchSize, canSaveToPhotos, fetchPhoto, fetchPhotos, sharePhotos } from "../lib/share";
 import { useToast } from "../components/Toast";
 
 type Kind = "original" | "edited";
@@ -11,7 +12,7 @@ type Studio = { name: string; logo: string | null; hotline: string | null; addre
 type AlbumInfo = { title: string; slug: string; max_selections: number | null; allow_download: boolean; download_quality: "full" | "2048" | "1000"; notes: string | null; submitted_at: string | null; cover: string | null };
 type Resp =
   | { status: "ok"; album: AlbumInfo; studio: Studio; photos: [Kind, string, string, string, number | null, number | null][]; marks: Record<string, [boolean, boolean]>; comments: C[] }
-  | { status: "locked"; title: string | null; cover: string | null; studio: Studio }
+  | { status: "locked"; too_many?: boolean; title: string | null; cover: string | null; studio: Studio }
   | { status: "not_found" | "expired"; studio: Studio };
 
 type View = "edited" | "original" | "liked" | "selected" | "comments";
@@ -32,6 +33,7 @@ export default function Gallery() {
   const openKey = params.get("anh");
   const [shown, setShown] = useState(PAGE);
   const [zip, setZip] = useState<{ done: number; total: number } | null>(null);
+  const [saving, setSaving] = useState<{ items: P[]; label: string } | null>(null);
   const [tried, setTried] = useState(false);
   const defaultView = useRef<View>("original");
   const [q, setQ] = useState("");
@@ -121,7 +123,9 @@ export default function Gallery() {
             <span>Mật khẩu album</span>
             <input autoFocus value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="off" />
           </label>
-          {tried && <p className="form-error small" role="alert">Mật khẩu chưa đúng.</p>}
+          {data.too_many
+            ? <p className="form-error small" role="alert">Album tạm khoá vì nhập sai mật khẩu nhiều lần. Thử lại sau 15 phút.</p>
+            : tried && <p className="form-error small" role="alert">Mật khẩu chưa đúng.</p>}
           <button className="btn btn-primary">Mở album</button>
           {data.studio.hotline && <p className="muted small">Quên mật khẩu? Gọi studio <a href={`tel:${data.studio.hotline.replace(/\s/g, "")}`}>{data.studio.hotline}</a></p>}
         </form>
@@ -155,19 +159,22 @@ export default function Gallery() {
     const res = r as { ok: boolean; reason?: string; limit?: number } | null;
     if (error || !res?.ok) {
       setMarks((m) => ({ ...m, [base]: prev }));
+      if (res?.reason === "submitted") { setSubmittedAt(new Date().toISOString()); toast.show("Bạn đã gửi lựa chọn. Liên hệ studio nếu muốn đổi."); return; }
+      if (res?.reason === "locked" || res?.reason === "too_many" || res?.reason === "expired") { void load(""); return; }
       toast.show(res?.reason === "limit" ? `Bạn chỉ chọn được tối đa ${res.limit} ảnh. Bỏ chọn ảnh khác trước.` : "Chưa lưu được, thử lại nhé.");
     }
   };
 
   const submitPicks = async () => {
     if (!confirm(`Gửi ${selectedCount} ảnh đã chọn cho studio? Sau khi gửi, bạn không đổi lựa chọn được nữa.`)) return;
-    const { error } = await supabase.rpc("public_submit", { p_slug: slug, p_password: pw || null });
-    if (error) toast.show("Chưa gửi được, thử lại nhé.");
+    const { data: r, error } = await supabase.rpc("public_submit", { p_slug: slug, p_password: pw || null });
+    if (error || (r as { ok?: boolean } | null)?.ok === false) toast.show("Chưa gửi được, thử lại nhé.");
     else { setSubmittedAt(new Date().toISOString()); toast.show("Đã gửi lựa chọn cho studio"); }
   };
 
   const downloadSet = async (items: P[], label: string) => {
     if (items.length === 0) return;
+    if (canSaveToPhotos) { setSaving({ items, label }); return; }
     setZip({ done: 0, total: items.length });
     try { await downloadZip(items.map((p) => ({ drive_id: p.id, name: p.name })), `${album.title} - ${label}`, album.download_quality, (done, total) => setZip({ done, total })); }
     catch { toast.show("Tải chưa xong, thử lại nhé."); }
@@ -305,6 +312,16 @@ export default function Gallery() {
           toast={toast.show}
         />
       )}
+      {saving && (
+        <SaveSheet items={saving.items} quality={album.download_quality}
+          onZip={() => { const it = saving.items; const l = saving.label; setSaving(null); void (async () => {
+            setZip({ done: 0, total: it.length });
+            try { await downloadZip(it.map((p) => ({ drive_id: p.id, name: p.name })), `${album.title} - ${l}`, album.download_quality, (done, total) => setZip({ done, total })); }
+            catch { toast.show("Tải chưa xong, thử lại nhé."); }
+            setZip(null);
+          })(); }}
+          onClose={() => setSaving(null)} />
+      )}
       {toast.node}
     </div>
   );
@@ -358,6 +375,17 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, comm
   // warm the neighbours so swiping feels instant
   useEffect(() => { for (const d of [1, -1]) { const n = list[index + d]; if (n) new Image().src = img(n.id, 1600); } }, [index, list]);
 
+  // Safari opens the share sheet only right after a tap; if the download outlasts that, the button asks for one more tap
+  const [saveOne, setSaveOne] = useState<null | "busy" | File>(null);
+  useEffect(() => { setSaveOne(null); }, [p.id]);
+  const saveToPhone = async () => {
+    try {
+      const file = saveOne instanceof File ? saveOne : await (setSaveOne("busy"), fetchPhoto(p.id, p.name, album.download_quality));
+      const res = await sharePhotos([file]);
+      setSaveOne(res === "blocked" ? file : null);
+    } catch { setSaveOne(null); toast("Lưu chưa được, thử lại nhé."); }
+  };
+
   const send = async (e: FormEvent) => {
     e.preventDefault();
     if (!body.trim()) return;
@@ -365,8 +393,9 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, comm
     localStorage.setItem("nmt-name", name);
     const { data, error } = await supabase.rpc("public_add_comment", { p_slug: slug, p_password: pw || null, p_base: p.base, p_body: body, p_name: name || null });
     setBusy(false);
-    if (error) { toast("Chưa gửi được bình luận, thử lại nhé."); return; }
-    addComment(data as C); setBody("");
+    const res = data as (C & { ok?: boolean; reason?: string }) | null;
+    if (error || !res || res.ok === false) { toast(res?.reason === "slow_down" ? "Album đang nhận nhiều bình luận, đợi một phút rồi gửi nhé." : "Chưa gửi được bình luận, thử lại nhé."); return; }
+    addComment(res); setBody("");
   };
 
   const original = pair && p.kind === "edited" ? pair : p.kind === "original" ? p : undefined;
@@ -408,8 +437,9 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, comm
           <button className="lb-act lb-pick" aria-pressed={m[1]} onClick={() => setMark(p.base, 1)}>{m[1] ? "✓ Đã chọn ảnh này" : "Chọn ảnh này"}</button>
           {original && edited && <button className="lb-act" aria-pressed={compare} onClick={() => setCompare(!compare)}>So sánh trước / sau</button>}
           <button className="lb-act" aria-expanded={panel} onClick={() => setPanel(!panel)}>Ghi chú{thread.length ? ` (${thread.length})` : ""}</button>
-          {album.allow_download && (
-            <button className="lb-act" onClick={() => downloadOne(p.id, p.name, album.download_quality).catch(() => toast("Tải chưa được, thử lại nhé."))}>Tải về</button>
+          {album.allow_download && (canSaveToPhotos
+            ? <button className="lb-act" disabled={saveOne === "busy"} onClick={saveToPhone}>{saveOne === "busy" ? "Đang chuẩn bị…" : saveOne instanceof File ? "Bấm để lưu ảnh" : "Lưu vào máy"}</button>
+            : <button className="lb-act" onClick={() => downloadOne(p.id, p.name, album.download_quality).catch(() => toast("Tải chưa được, thử lại nhé."))}>Tải về</button>
           )}
         </div>
       </div>
@@ -441,6 +471,66 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, comm
           </form>
         </aside>
       )}
+    </div>
+  );
+}
+
+/** Saves a set of photos to the phone's photo library a batch at a time; each batch needs one tap on the share sheet. */
+function SaveSheet({ items, quality, onZip, onClose }: { items: P[]; quality: "full" | "2048" | "1000"; onZip: () => void; onClose: () => void }) {
+  const per = batchSize(quality);
+  const batches = Math.ceil(items.length / per);
+  const [batch, setBatch] = useState(0);
+  const [files, setFiles] = useState<File[] | null>(null);
+  const [got, setGot] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const finished = batch >= batches;
+
+  useEffect(() => {
+    if (finished) return;
+    const ctl = new AbortController();
+    setFiles(null); setGot(0); setFailed(false);
+    const slice = items.slice(batch * per, (batch + 1) * per);
+    fetchPhotos(slice, quality, () => setGot((n) => n + 1), ctl.signal)
+      .then((f) => { if (f.length) setFiles(f); else setFailed(true); })
+      .catch(() => { if (!ctl.signal.aborted) setFailed(true); });
+    return () => ctl.abort();
+  }, [batch, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const share = async () => {
+    if (!files) return;
+    try {
+      const r = await sharePhotos(files);
+      if (r === "done") setBatch((b) => b + 1);
+    } catch { setFailed(true); }
+  };
+  const size = Math.min(per, items.length - batch * per);
+
+  return (
+    <div className="sheet-scrim" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="save-title">
+        <h2 id="save-title">{finished ? "Đã lưu xong" : "Lưu vào Thư viện ảnh"}</h2>
+        {finished ? (
+          <p>{items.length} ảnh đã vào Thư viện ảnh trên điện thoại của bạn.</p>
+        ) : (
+          <>
+            <p className="muted small">
+              {batches > 1 ? `Đợt ${batch + 1} trên ${batches}. ` : ""}Bấm nút bên dưới, rồi chọn <b>Lưu hình ảnh</b> trong bảng hiện ra.
+            </p>
+            <div className="g-meter sheet-meter" aria-hidden="true"><span style={{ transform: `scaleX(${size ? got / size : 0})` }} /></div>
+            {failed && <p className="form-error small" role="alert">Có ảnh chưa tải được. Kiểm tra mạng rồi thử lại.</p>}
+          </>
+        )}
+        <div className="sheet-actions">
+          {finished
+            ? <button className="btn btn-primary" onClick={onClose}>Xong</button>
+            : failed && !files
+              ? <button className="btn btn-primary" onClick={() => setAttempt((n) => n + 1)}>Thử lại</button>
+              : <button className="btn btn-primary" onClick={share} disabled={!files}>{files ? `Lưu ${files.length} ảnh` : `Đang chuẩn bị ${got}/${size}…`}</button>}
+          {!finished && <button className="btn btn-quiet" onClick={onZip}>Tải file nén thay thế</button>}
+          {!finished && <button className="link-btn small" onClick={onClose}>Đóng</button>}
+        </div>
+      </div>
     </div>
   );
 }
