@@ -1,0 +1,17 @@
+# Supabase pauses free projects after a week without visits. This touches the database every 3 days.
+name: Giữ máy chủ album luôn chạy
+on:
+  schedule:
+    - cron: "17 2 */3 * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gọi máy chủ
+        run: |
+          set -a; . ./.env; set +a
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$VITE_SUPABASE_URL/rest/v1/rpc/public_album" \
+            -H "apikey: $VITE_SUPABASE_ANON_KEY" -H "Content-Type: application/json" -d '{"p_slug":"giu-may-chay"}')
+          echo "HTTP $code"; test "$code" = "200"
