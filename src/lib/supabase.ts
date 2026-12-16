@@ -7,7 +7,6 @@ export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.m
 /** One selection category of an album, with how many photos the package includes. */
 export type AlbumCategory = { key: string; name: string; quota: number };
 export type StudioCategory = { key: string; name: string };
-export type Package = { id: string; name: string; quotas: Record<string, number>; sort: number };
 
 export type Album = {
   id: string; slug: string; title: string;
@@ -16,7 +15,7 @@ export type Album = {
   download_quality: "full" | "2048" | "1000"; notes: string | null; cover_photo_id: string | null;
   expires_at: string | null; submitted_at: string | null; last_synced_at: string | null; sync_error: string | null;
   nas_folder: string | null; raw_copied_at: string | null; raw_copy_note: string | null;
-  categories: AlbumCategory[] | null; package_name: string | null;
+  categories: AlbumCategory[] | null;
   created_at: string; updated_at: string;
 };
 export type AlbumOverview = Album & {

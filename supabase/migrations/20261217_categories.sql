@@ -1,26 +1,12 @@
--- Selection categories (ảnh album / phóng / bàn / file) with per-package quotas.
+-- Selection categories (ảnh album / phóng / bàn / file); each couple's album carries its own numbers.
 -- One photo sits in at most one category. The couple must fill each category exactly; more needs the studio.
 
 alter table public.studio_settings
   add column if not exists categories jsonb not null default
   '[{"key":"album","name":"Ảnh album"},{"key":"phong","name":"Ảnh phóng"},{"key":"ban","name":"Ảnh bàn"},{"key":"file","name":"Ảnh file"}]'::jsonb;
 
-create table if not exists public.packages (
-  id uuid primary key default gen_random_uuid(),
-  name text not null check (length(trim(name)) > 0),
-  quotas jsonb not null default '{}'::jsonb,   -- {"album": 60, "phong": 2, ...}
-  sort int not null default 0,
-  created_at timestamptz not null default now()
-);
-alter table public.packages enable row level security;
-drop policy if exists packages_staff_read on public.packages;
-drop policy if exists packages_admin_write on public.packages;
-create policy packages_staff_read on public.packages for select to authenticated using (public.is_staff());
-create policy packages_admin_write on public.packages for all to authenticated using (public.is_admin()) with check (public.is_admin());
-
 -- the album keeps its own copy: [{"key":"phong","name":"Ảnh phóng","quota":2}, ...]; null = one plain "chọn" list
 alter table public.albums add column if not exists categories jsonb;
-alter table public.albums add column if not exists package_name text;
 alter table public.marks add column if not exists category text;
 
 create or replace function public.public_album(p_slug text, p_password text default null)
@@ -144,7 +130,6 @@ returns jsonb language sql security definer set search_path = public as $$
   select jsonb_build_object(
     'exported_at', now(),
     'studio_settings', (select coalesce(jsonb_agg(t), '[]') from public.studio_settings t),
-    'packages', (select coalesce(jsonb_agg(t), '[]') from public.packages t),
     'staff', (select coalesce(jsonb_agg(t), '[]') from public.staff t),
     'albums', (select coalesce(jsonb_agg(t), '[]') from public.albums t),
     'photos', (select coalesce(jsonb_agg(t), '[]') from public.photos t),

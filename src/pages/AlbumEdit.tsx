@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { driveSync, supabase, type Album, type Package, type StudioCategory } from "../lib/supabase";
+import { driveSync, supabase, type Album, type StudioCategory } from "../lib/supabase";
 import { folderIdFrom } from "../lib/match";
 import { driveFolderUrl } from "../lib/drive";
 
@@ -67,24 +67,14 @@ export default function AlbumEdit() {
   const [expires, setExpires] = useState("");
   const [nas, setNas] = useState("");
   const [studioCats, setStudioCats] = useState<StudioCategory[]>([]);
-  const [packages, setPackages] = useState<Package[]>([]);
   const [useCats, setUseCats] = useState(true);
-  const [pkgName, setPkgName] = useState("");
   const [quotas, setQuotas] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<"" | "saving" | "syncing">("");
   const [error, setError] = useState("");
 
   useEffect(() => {
     supabase.from("studio_settings").select("categories").eq("id", 1).single().then(({ data }) => setStudioCats((data?.categories as StudioCategory[]) ?? []));
-    supabase.from("packages").select("*").order("sort").order("name").then(({ data }) => setPackages((data as Package[]) ?? []));
   }, []);
-  // a new album starts from the first package, so the common case is one less step
-  useEffect(() => {
-    if (editing || pkgName || !packages.length || Object.keys(quotas).length) return;
-    const g = packages[0];
-    setPkgName(g.name);
-    setQuotas(Object.fromEntries(Object.entries(g.quotas).map(([k, v]) => [k, v ? String(v) : ""])));
-  }, [packages]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!id) return;
@@ -97,7 +87,6 @@ export default function AlbumEdit() {
       setExpires(a.expires_at ? a.expires_at.slice(0, 10) : "");
       setNas(a.nas_folder ?? "");
       setUseCats(Boolean(a.categories?.length));
-      setPkgName(a.package_name ?? "");
       setQuotas(Object.fromEntries((a.categories ?? []).map((c) => [c.key, String(c.quota)])));
       setLoaded(true);
     });
@@ -122,7 +111,7 @@ export default function AlbumEdit() {
     const row = {
       title: title.trim(), original_folder_ids: o, edited_folder_ids: ed,
       password: password.trim() || null, max_selections: useCats ? null : maxSel ? Number(maxSel) : null,
-      categories: cats, package_name: useCats ? pkgName || null : null,
+      categories: cats,
       allow_download: allowDownload, download_quality: quality, notes: notes.trim() || null,
       expires_at: expires ? new Date(expires + "T23:59:59+07:00").toISOString() : null,
       nas_folder: nas.trim().replace(/^"|"$/g, "") || null,
@@ -170,22 +159,10 @@ export default function AlbumEdit() {
 
         <fieldset className="fieldset">
           <legend>Số ảnh khách được chọn</legend>
-          <label className="field">
-            <span>Gói chụp</span>
-            <select value={useCats ? (packages.some((g) => g.name === pkgName) ? pkgName : "__custom") : "__none"} onChange={(e) => {
-              const v = e.target.value;
-              if (v === "__none") { setUseCats(false); return; }
-              setUseCats(true);
-              if (v === "__custom") { setPkgName(""); return; }
-              const g = packages.find((x) => x.name === v)!;
-              setPkgName(g.name);
-              setQuotas(Object.fromEntries(studioCats.map((c) => [c.key, g.quotas[c.key] ? String(g.quotas[c.key]) : ""])));
-            }}>
-              {packages.map((g) => <option key={g.id} value={g.name}>{g.name}</option>)}
-              <option value="__custom">Tự nhập số lượng</option>
-              <option value="__none">Không chia mục, khách chọn một danh sách chung</option>
-            </select>
-          </label>
+          <div className="segmented" role="radiogroup" aria-label="Cách chọn ảnh">
+            <label><input type="radio" name="mode" checked={useCats} onChange={() => setUseCats(true)} /><span>Chia theo mục</span></label>
+            <label><input type="radio" name="mode" checked={!useCats} onChange={() => setUseCats(false)} /><span>Một danh sách chung</span></label>
+          </div>
           {useCats ? (
             <>
               <div className="quota-grid">
@@ -197,7 +174,7 @@ export default function AlbumEdit() {
                   </label>
                 ))}
               </div>
-              <p className="muted small">Khách phải chọn đúng số này cho từng mục mới gửi được. Mỗi ảnh chỉ nằm ở một mục. Khách muốn thêm ảnh thì liên hệ studio, bạn tăng số ở đây rồi bấm Cho khách chọn tiếp. {packages.length === 0 && "Tạo sẵn các gói ở mục Cài đặt để lần sau chỉ cần chọn."}</p>
+              <p className="muted small">Khách phải chọn đúng số này cho từng mục mới gửi được. Mỗi ảnh chỉ nằm ở một mục. Khách muốn thêm ảnh thì liên hệ studio, bạn tăng số ở đây rồi bấm Cho khách chọn tiếp.</p>
             </>
           ) : (
             <label className="field">

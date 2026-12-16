@@ -1,8 +1,7 @@
-// notify: tells the studio when a couple submits picks or leaves notes, by Telegram and by browser push.
+// notify: tells the studio by browser push when a couple submits picks or leaves notes.
 // Actions:
-//   { action: "drain" }                    -> sends what waits in notify_outbox (called by the database; anyone may call it, it only empties the queue)
-//   { action: "connect", token? }  (admin) -> checks the bot, finds the chats that messaged it, saves them, sends a hello
-//   { action: "test" }             (admin) -> sends a test message to every Telegram chat and every push device
+//   { action: "drain" }          -> sends what waits in notify_outbox (called by the database; anyone may call it, it only empties the queue)
+//   { action: "test" }   (staff) -> sends a test notification to the caller's own devices
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 
@@ -29,41 +28,25 @@ async function initPush(db: SupabaseClient) {
   return pushReady;
 }
 
-type Chat = { id: number; title: string };
-type Config = { telegram_token: string | null; telegram_chats: Chat[]; on_submit: boolean; on_comment: boolean };
 type Note = { title: string; body: string; url: string };
 
-const tg = async (token: string, method: string, body?: unknown) => {
-  const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!j.ok) throw new Error(j.description ?? `Telegram ${r.status}`);
-  return j.result;
-};
-
-async function send(db: SupabaseClient, cfg: Config, note: Note) {
+async function send(db: SupabaseClient, note: Note, userId?: string) {
   const errors: string[] = [];
-  if (cfg.telegram_token) {
-    for (const c of cfg.telegram_chats ?? []) {
-      try { await tg(cfg.telegram_token, "sendMessage", { chat_id: c.id, text: `${note.title}\n${note.body}\n${note.url}`, disable_web_page_preview: true }); }
-      catch (e) { errors.push(`Telegram ${c.title}: ${(e as Error).message}`); }
+  if (!(await initPush(db))) return { devices: 0, errors: ["Máy chủ chưa có khoá gửi thông báo."] };
+  let q = db.from("push_subscriptions").select("endpoint,p256dh,auth");
+  if (userId) q = q.eq("user_id", userId);
+  const { data: subs } = await q;
+  for (const s of subs ?? []) {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(note), { TTL: 86400 });
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      // the device unsubscribed or the browser dropped it: forget it
+      if (code === 404 || code === 410) await db.from("push_subscriptions").delete().eq("endpoint", s.endpoint);
+      else errors.push((e as Error).message);
     }
   }
-  if (await initPush(db)) {
-    const { data: subs } = await db.from("push_subscriptions").select("endpoint,p256dh,auth");
-    for (const s of subs ?? []) {
-      try {
-        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(note), { TTL: 86400 });
-      } catch (e) {
-        const code = (e as { statusCode?: number }).statusCode;
-        // the device unsubscribed or the browser dropped it: forget it
-        if (code === 404 || code === 410) await db.from("push_subscriptions").delete().eq("endpoint", s.endpoint);
-        else errors.push(`Push: ${(e as Error).message}`);
-      }
-    }
-  }
-  return errors;
+  return { devices: subs?.length ?? 0, errors };
 }
 
 async function drain(db: SupabaseClient) {
@@ -75,8 +58,6 @@ async function drain(db: SupabaseClient) {
     .in("id", waiting.map((w) => w.id)).is("sent_at", null).select("id,kind,album_id");
   if (!rows?.length) return { sent: 0 };
 
-  const { data: cfg } = await db.from("notify_config").select("*").eq("id", 1).single();
-  const config = (cfg ?? { telegram_chats: [], on_submit: true, on_comment: true, telegram_token: null }) as Config;
   const groups = new Map<string, { kind: string; album_id: string; ids: number[] }>();
   for (const r of rows) {
     const k = r.kind + ":" + r.album_id;
@@ -86,7 +67,6 @@ async function drain(db: SupabaseClient) {
 
   let sent = 0;
   for (const g of groups.values()) {
-    if ((g.kind === "submitted" && !config.on_submit) || (g.kind === "comment" && !config.on_comment)) continue;
     const { data: a } = await db.from("albums").select("id,title,categories,package_name").eq("id", g.album_id).single();
     if (!a) continue;
     const url = `${SITE}#/album/${a.id}`;
@@ -101,7 +81,7 @@ async function drain(db: SupabaseClient) {
     } else {
       note = { title: `Ghi chú mới: ${a.title}`, body: `Khách vừa để lại ${g.ids.length} ghi chú trên ảnh.`, url };
     }
-    const errors = await send(db, config, note);
+    const { errors } = await send(db, note);
     if (errors.length) await db.from("notify_outbox").update({ error: errors.join("; ").slice(0, 500) }).in("id", g.ids);
     sent++;
   }
@@ -117,37 +97,13 @@ Deno.serve(async (req) => {
 
   if (action === "drain") return json(await drain(db));
 
-  // everything else is for the studio's admin only
-  const auth = req.headers.get("Authorization") ?? "";
-  const asUser = createClient(SB_URL, ANON, { global: { headers: { Authorization: auth } } });
-  const { data: isAdmin } = await asUser.rpc("is_admin");
-  if (isAdmin !== true) return json({ error: "Chỉ quản lý mới làm được việc này." }, 403);
-
-  const { data: cfgRow } = await db.from("notify_config").select("*").eq("id", 1).single();
-  const cfg = cfgRow as Config;
-
-  if (action === "connect") {
-    const token = (body.token ?? cfg.telegram_token ?? "").trim();
-    if (!token) return json({ error: "Chưa có mã bot." }, 400);
-    let bot: { username: string };
-    try { bot = await tg(token, "getMe"); } catch { return json({ error: "Mã bot không đúng. Copy lại mã BotFather gửi." }, 400); }
-    const updates = await tg(token, "getUpdates", { allowed_updates: ["message", "my_chat_member", "channel_post"] }).catch(() => []);
-    const found = new Map<number, Chat>((cfg.telegram_chats ?? []).map((c) => [c.id, c]));
-    for (const u of updates as Record<string, { chat?: { id: number; title?: string; first_name?: string; last_name?: string; username?: string } }>[]) {
-      const chat = u.message?.chat ?? u.my_chat_member?.chat ?? u.channel_post?.chat;
-      if (chat) found.set(chat.id, { id: chat.id, title: chat.title ?? ([chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.username || String(chat.id)) });
-    }
-    const chats = [...found.values()];
-    await db.from("notify_config").update({ telegram_token: token, telegram_chats: chats, updated_at: new Date().toISOString() }).eq("id", 1);
-    for (const c of chats) {
-      await tg(token, "sendMessage", { chat_id: c.id, text: "Đã kết nối với web album Namitaly. Khi khách gửi lựa chọn hoặc để lại ghi chú, tin sẽ về đây." }).catch(() => {});
-    }
-    return json({ bot: bot.username, chats });
-  }
-
   if (action === "test") {
-    const errors = await send(db, cfg, { title: "Thử thông báo", body: "Web album Namitaly gửi tin này để kiểm tra. Bạn nhận được là đã chạy.", url: SITE });
-    return json({ ok: errors.length === 0, errors });
+    const auth = req.headers.get("Authorization") ?? "";
+    const asUser = createClient(SB_URL, ANON, { global: { headers: { Authorization: auth } } });
+    const [{ data: isStaff }, { data: who }] = await Promise.all([asUser.rpc("is_staff"), asUser.auth.getUser()]);
+    if (isStaff !== true || !who.user) return json({ error: "Chỉ nhân viên của tiệm mới gửi thử được." }, 403);
+    const r = await send(db, { title: "Thử thông báo", body: "Web album Namitaly gửi tin này để kiểm tra. Bạn nhận được là đã chạy.", url: SITE }, who.user.id);
+    return json({ ok: r.errors.length === 0, ...r });
   }
 
   return json({ error: "unknown action" }, 400);

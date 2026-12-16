@@ -1,18 +1,5 @@
--- Studio notifications: Telegram + browser push when a couple submits or writes a note.
+-- Studio notifications: browser push when a couple submits or writes a note.
 create extension if not exists pg_net;
-
-create table if not exists public.notify_config (
-  id int primary key default 1 check (id = 1),
-  telegram_token text,
-  telegram_chats jsonb not null default '[]'::jsonb,   -- [{"id": 123, "title": "Namitaly hậu kỳ"}]
-  on_submit boolean not null default true,
-  on_comment boolean not null default true,
-  updated_at timestamptz not null default now()
-);
-insert into public.notify_config(id) values (1) on conflict do nothing;
-alter table public.notify_config enable row level security;
-drop policy if exists notify_admin_all on public.notify_config;
-create policy notify_admin_all on public.notify_config for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
 -- service-role only (no policies): holds the browser-push signing key
 create table if not exists public.notify_secrets (name text primary key, value text not null);

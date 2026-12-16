@@ -197,7 +197,6 @@ export default function AlbumManage() {
               <dt>Mật khẩu</dt><dd>{album.password || "Không"}</dd>
               {album.categories?.length ? (
                 <>
-                  <dt>Gói</dt><dd>{album.package_name || "Tự nhập"}</dd>
                   {album.categories.map((c) => <span key={c.key} style={{ display: "contents" }}><dt>{c.name}</dt><dd>{c.quota} ảnh</dd></span>)}
                 </>
               ) : <><dt>Giới hạn chọn</dt><dd>{album.max_selections ? `${album.max_selections} ảnh` : "Không giới hạn"}</dd></>}
