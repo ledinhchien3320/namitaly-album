@@ -181,7 +181,13 @@ export default function Gallery() {
       toast.show(res?.reason === "limit" ? `${res.name} đã đủ ${res.limit} ảnh. Muốn chọn thêm, bạn liên hệ studio nhé (có phụ phí).` : "Chưa lưu được, thử lại nhé.");
       return;
     }
-    if (from && to && from.key !== to.key) toast.show(`Đã chuyển ảnh từ ${from.name.toLowerCase()} sang ${to.name.toLowerCase()}`);
+    if (from && to && from.key !== to.key) { toast.show(`Đã chuyển ảnh từ ${from.name.toLowerCase()} sang ${to.name.toLowerCase()}`); return; }
+    // the category just filled up: move on to the next one that still needs photos, and say so
+    if (to && (catCount[to.key] ?? 0) + (prev[2] === to.key ? 0 : 1) >= to.quota) {
+      const next = cats.find((c) => c.key !== to.key && (catCount[c.key] ?? 0) - (prev[2] === c.key ? 1 : 0) < c.quota);
+      if (next) { setActiveCat(next.key); toast.show(`Đã đủ ${to.quota} ${to.name.toLowerCase()}. Giờ chọn ${next.name.toLowerCase()} nhé.`); }
+      else toast.show("Đã chọn đủ tất cả các mục. Bấm Gửi lựa chọn để gửi cho studio.");
+    }
   };
   /** the round button on a tile: plain albums toggle "chọn"; category albums put the photo in the active category or take it out */
   const pickTile = (base: string) => {

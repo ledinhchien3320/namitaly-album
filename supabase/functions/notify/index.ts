@@ -67,7 +67,7 @@ async function drain(db: SupabaseClient) {
 
   let sent = 0;
   for (const g of groups.values()) {
-    const { data: a } = await db.from("albums").select("id,title,categories,package_name").eq("id", g.album_id).single();
+    const { data: a } = await db.from("albums").select("id,title,categories").eq("id", g.album_id).single();
     if (!a) continue;
     const url = `${SITE}#/album/${a.id}`;
     let note: Note;
