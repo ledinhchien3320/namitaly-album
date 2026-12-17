@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { downloadOne, downloadZip, fadeIn, img } from "../lib/drive";
@@ -193,7 +193,7 @@ export default function Gallery() {
   const pickTile = (base: string) => {
     if (!hasCats) { void setMark(base, 1); return; }
     const cur = marks[base]?.[2] ?? null;
-    void setCategory(base, cur === active.key ? null : active.key);
+    void setCategory(base, cur ? null : active.key);
   };
 
   const setMark = async (base: string, field: 0 | 1) => {
@@ -318,7 +318,7 @@ export default function Gallery() {
                   <div className="tile-bar">
                     <span className="tile-name">{code}{commentBases.has(p.base) ? ", có ghi chú" : ""}</span>
                     <button className="tile-like" aria-pressed={m[0]} aria-label={m[0] ? "Bỏ thích" : "Thích"} onClick={() => setMark(p.base, 0)}><Heart on={m[0]} /></button>
-                    <button className="tile-pick" aria-pressed={m[1]} aria-label={hasCats ? (inCat ? `Đang ở ${inCat.name.toLowerCase()}, bấm để ${inCat.key === active.key ? "bỏ" : "chuyển sang " + active.name.toLowerCase()}` : `Chọn vào ${active.name.toLowerCase()}`) : m[1] ? "Bỏ chọn" : "Chọn"} disabled={locked && !m[1]} onClick={() => pickTile(p.base)}>
+                    <button className="tile-pick" aria-pressed={m[1]} aria-label={hasCats ? (inCat ? `Đang ở ${inCat.name.toLowerCase()}, bấm để bỏ chọn` : `Chọn vào ${active.name.toLowerCase()}`) : m[1] ? "Bỏ chọn" : "Chọn"} disabled={locked && !m[1]} onClick={() => pickTile(p.base)}>
                       <span className="tile-pick-dot" aria-hidden="true">{m[1] ? "✓" : ""}</span><span className="tile-pick-text">{pickLabel}</span>
                     </button>
                   </div>
@@ -420,10 +420,72 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, cats
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
-  const startX = useRef<number | null>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ x: number; y: number; t: number; dx: number; axis: "x" | "y" | null } | null>(null);
+  const animating = useRef(false);
+  const reduceMotion = useRef(matchMedia("(prefers-reduced-motion: reduce)").matches);
   const thread = comments.filter((c) => c.base === p.base);
 
-  const go = useCallback((d: number) => { setCompare(false); setIndex(Math.min(list.length - 1, Math.max(0, index + d))); }, [index, list.length, setIndex]);
+  /** moves the strip of three photos: 0 is centred, -width shows the next one */
+  const setX = (px: number, ease: boolean) => {
+    const el = track.current;
+    if (!el) return;
+    el.style.transition = ease ? "transform 340ms cubic-bezier(0.16, 1, 0.3, 1)" : "none";
+    el.style.transform = `translate3d(calc(-100% / 3 + ${px}px), 0, 0)`;
+  };
+  const stageWidth = () => track.current?.parentElement?.clientWidth ?? window.innerWidth;
+  // slide to the neighbour, then swap the index; the layout effect below re-centres the strip before the next paint
+  const go = useCallback((dir: number) => {
+    if (animating.current) return;
+    const target = index + dir;
+    const d = target < 0 || target >= list.length ? 0 : dir;
+    if (compare || reduceMotion.current || !track.current) {
+      if (d) { setCompare(false); setIndex(target); }
+      return;
+    }
+    animating.current = true;
+    setX(-d * stageWidth(), true);
+    let finished = false;
+    const el = track.current;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      el.removeEventListener("transitionend", done);
+      animating.current = false;
+      if (d) setIndex(target);
+    };
+    el.addEventListener("transitionend", done);
+    setTimeout(done, 420);
+  }, [index, list.length, setIndex, compare]);
+  useLayoutEffect(() => { setX(0, false); }, [index, compare]);
+
+  const onDown = (e: React.PointerEvent) => {
+    if (compare || animating.current || (e.target as HTMLElement).closest("button, input, a")) return;
+    drag.current = { x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, axis: null };
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.axis) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      d.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+      if (d.axis === "x") (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    }
+    if (d.axis !== "x") return;
+    // at the first or last photo the strip resists instead of sliding into nothing
+    const edge = (dx > 0 && index === 0) || (dx < 0 && index === list.length - 1);
+    d.dx = edge ? dx * 0.3 : dx;
+    setX(d.dx, false);
+  };
+  const onUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || d.axis !== "x") return;
+    const speed = Math.abs(d.dx) / Math.max(1, performance.now() - d.t);
+    if (Math.abs(d.dx) > stageWidth() * 0.18 || (speed > 0.5 && Math.abs(d.dx) > 30)) go(d.dx < 0 ? 1 : -1);
+    else setX(0, true);
+  };
 
   useEffect(() => {
     const prevFocus = document.activeElement as HTMLElement | null;
@@ -442,7 +504,7 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, cats
     return () => window.removeEventListener("keydown", onKey);
   }, [go, setIndex]);
   // warm the neighbours so swiping feels instant
-  useEffect(() => { for (const d of [1, -1]) { const n = list[index + d]; if (n) new Image().src = img(n.id, 1600); } }, [index, list]);
+  useEffect(() => { for (const d of [2, -2]) { const n = list[index + d]; if (n) new Image().src = img(n.id, 1600); } }, [index, list]);
 
   // Safari opens the share sheet only right after a tap; if the download outlasts that, the button asks for one more tap
   const [saveOne, setSaveOne] = useState<null | "busy" | File>(null);
@@ -482,8 +544,7 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, cats
 
         <div
           className="lb-stage"
-          onPointerDown={(e) => { if (!compare) startX.current = e.clientX; }}
-          onPointerUp={(e) => { if (startX.current !== null) { const dx = e.clientX - startX.current; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); } startX.current = null; }}
+          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
         >
           {compare && original && edited ? (
             <div className="compare">
@@ -495,7 +556,16 @@ function Lightbox({ list, index, setIndex, slug, pw, album, marks, setMark, cats
               <input className="compare-range" type="range" min={0} max={100} value={split} onChange={(e) => setSplit(Number(e.target.value))} aria-label="Kéo để so sánh ảnh gốc và ảnh đã chỉnh" />
             </div>
           ) : (
-            <img key={p.id} className="lb-photo" src={img(p.id, 1600)} srcSet={`${img(p.id, 1000)} 1000w, ${img(p.id, 1600)} 1600w, ${img(p.id, 2400)} 2400w`} sizes="100vw" alt="" draggable={false} />
+            <div className="lb-track" ref={track}>
+              {[index - 1, index, index + 1].map((i, k) => {
+                const q = list[i];
+                return (
+                  <div className="lb-slide" key={q ? q.id : `trong-${k}`} aria-hidden={k !== 1}>
+                    {q && <img className="lb-photo" src={img(q.id, 1600)} srcSet={`${img(q.id, 1000)} 1000w, ${img(q.id, 1600)} 1600w, ${img(q.id, 2400)} 2400w`} sizes="100vw" alt="" draggable={false} />}
+                  </div>
+                );
+              })}
+            </div>
           )}
           {index > 0 && <button className="lb-nav lb-prev" onClick={() => go(-1)} aria-label="Ảnh trước"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" /></svg></button>}
           {index < list.length - 1 && <button className="lb-nav lb-next" onClick={() => go(1)} aria-label="Ảnh sau"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" strokeWidth="2" /></svg></button>}
